@@ -22,7 +22,7 @@ const EXTRACTED = {
   descriptionFromSelection: false,
   descriptionTruncated: false,
 };
-const CONFIRMATION = { ats: 'lever', offerUrl: OFFER_URL, title: 'Desarrolladora backend', company: 'Empresa Ficticia S.L.' };
+const CONFIRMATION = { site: 'lever', offerUrl: OFFER_URL, title: 'Desarrolladora backend', company: 'Empresa Ficticia S.L.' };
 
 type Reply = { status: number; body?: unknown };
 type Listener = (tabId: number, changeInfo: { status?: string }, tab: { active: boolean; url?: string; windowId: number }) => void;
@@ -319,7 +319,7 @@ describe('panel: aviso de candidatura enviada', () => {
 describe('findSentCandidate: Workday no dice la oferta en su confirmación (CV-543)', () => {
   const SITE = 'https://empresaficticia.wd3.myworkdayjobs.com/en-US/empresaficticia';
   const TAB = `${SITE}/jobTasks/completed/application`;
-  const WORKDAY = { ats: 'workday', offerUrl: SITE, title: '', company: '' };
+  const WORKDAY = { site: 'workday', offerUrl: SITE, title: '', company: '' };
   const OFFER: NonNullable<Remembered['offer']> = { ...EXTRACTED, workMode: 'hibrido', portal: 'workday', url: `${SITE}/job/Madrid/Desarrolladora-backend_R-1` };
   const deps = { detect: () => Promise.resolve(WORKDAY) };
   const matchOffer = vi.fn((): Promise<unknown> => Promise.resolve({ ok: true, data: null }));
@@ -350,5 +350,50 @@ describe('findSentCandidate: Workday no dice la oferta en su confirmación (CV-5
   it('lo recordado de otro sitio no vale', async () => {
     const remembered = { pageUrl: 'https://otra.wd1.myworkdayjobs.com/en-US/otra/job/X', offer: OFFER, application: null };
     expect(await findSentCandidate(7, TAB, remembered, 'tok', client, deps)).toBeNull();
+  });
+});
+
+describe('LinkedIn Easy Apply (CV-636)', () => {
+  const VIEW = 'https://www.linkedin.com/jobs/view/1000000002/';
+  const LINKEDIN = { site: 'linkedin', offerUrl: VIEW, title: 'Desarrolladora backend', company: 'Empresa Ficticia S.L.' };
+
+  it('al pulsar el icono en la oferta ya enviada, propone crearla como enviada con la oferta leída', async () => {
+    const env = setup({ tabUrl: `${VIEW}?trackingId=x`, confirmation: LINKEDIN });
+    env.replies['POST /offers'] = { status: 201, body: { application: SENT } };
+    await openPanel(env, '¿Has enviado la candidatura?');
+    expect(env.injected).toEqual(['extract.js', 'detect.js']);
+    const match = new URL(apiCalls(env, 'GET', '/offers/match').at(-1)?.url ?? '');
+    expect(match.searchParams.get('company')).toBe('Empresa Ficticia S.L.');
+    expect(apiCalls(env, 'POST', '/offers')).toHaveLength(0);
+
+    buttonNamed('Marcarla como enviada')?.click();
+    await until(() => heading() === 'Marcada como enviada');
+    // Con la descripción que leyó el panel, no solo con el puesto y la empresa.
+    expect(apiCalls(env, 'POST', '/offers')[0]?.body).toMatchObject({ title: 'Desarrolladora backend', description: 'Texto de la oferta', sent: true });
+  });
+
+  it('si está en la cuenta, propone esa', async () => {
+    const env = setup({ tabUrl: VIEW, confirmation: LINKEDIN });
+    env.replies['GET /offers/match'] = { status: 200, body: { match: 'url', application: APP } };
+    await openPanel(env, '¿Has enviado la candidatura?');
+    expect(body()).toContain('Desarrolladora backend en Empresa Ficticia S.L.');
+  });
+
+  it('una oferta de LinkedIn sin enviar se lee como siempre', async () => {
+    const env = setup({ tabUrl: VIEW, confirmation: null });
+    await openPanel(env);
+    expect(env.injected).toContain('detect.js');
+  });
+
+  it('findSentCandidate: lo recordado de otra oferta de LinkedIn no vale, aunque sea el mismo sitio', async () => {
+    const matchOffer = vi.fn((): Promise<unknown> => Promise.resolve({ ok: true, data: null }));
+    const client = { matchOffer } as unknown as ApiClient;
+    const remembered = { pageUrl: 'https://www.linkedin.com/jobs/view/1000000003/', offer: null, application: APP };
+    const found = await findSentCandidate(7, VIEW, remembered, 'tok', client, { detect: () => Promise.resolve(LINKEDIN) });
+    expect(matchOffer).toHaveBeenCalledWith('tok', { url: VIEW, title: LINKEDIN.title, company: LINKEDIN.company });
+    expect(found).toMatchObject({ kind: 'new', offer: { url: VIEW, portal: 'linkedin', sent: true } });
+    // La misma oferta, sí.
+    const same = { ...remembered, pageUrl: 'https://www.linkedin.com/jobs/search/?currentJobId=1000000002' };
+    expect(await findSentCandidate(7, VIEW, same, 'tok', client, { detect: () => Promise.resolve(LINKEDIN) })).toEqual({ kind: 'existing', application: APP });
   });
 });

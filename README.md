@@ -321,6 +321,20 @@ above); otherwise nothing is proposed, because the address of the site would mak
 applications look like the same one. This is a known limitation (`OFFER_NOT_IN_CONFIRMATION` in
 `src/sent/detect.ts`).
 
+**LinkedIn Easy Apply** (CV-636) sends the application in a dialog on top of the job page, and the
+address does not change. But the job page itself says the application was sent when it loads or
+when you come back to it: an "Application status" section that says "Application submitted"
+("Estado de la solicitud" and "Solicitud enviada" in Spanish), and the job's state `Applied` in the
+page data, which does not depend on the interface language. Either one is enough. So you do not
+need to catch the dialog: open the job page (`/jobs/view/<id>/`, or the job open in the search)
+and press the Aplica icon. The extension has no host access to LinkedIn, so it only looks when you
+press the icon there (`activeTab`), never on its own. The offer link is always the clean
+`https://www.linkedin.com/jobs/view/<id>/`, and what the panel remembers for a tab only counts for
+the same LinkedIn job, not for any page of LinkedIn. The "Applied 3 minutes ago" line of the job
+card is not used: the same words appear on the cards of other jobs (the search list, similar jobs).
+LinkedIn also sets `Applied` when you confirm that you finished an application on the company's
+site; that is a sent application too, and nothing changes until you press.
+
 The confirmation fixtures (`tests/fixtures/sent/<ats>.html`) have invented content. Workday's
 comes from a captured page (CV-543); the other six are **provisional**: they follow the known
 structure of those pages, not a captured one (CV-556).
@@ -418,6 +432,9 @@ documentos preparados y la ayuda para rellenar formularios.
 - Solo lee una página cuando pulsas el icono de Aplica en ella, y solo esa pestaña. No puede
   leer páginas en segundo plano. La excepción: con el panel abierto, en los siete ATS a los que
   diste acceso para rellenar, mira si la página es la de «gracias por tu candidatura».
+- En LinkedIn, al pulsar el icono en una oferta que ya enviaste con Easy Apply, el panel lo ve en
+  la propia ficha («Estado de la solicitud: Solicitud enviada») y te propone marcarla como
+  enviada. En LinkedIn solo mira cuando pulsas el icono.
 - Al terminar el formulario de un ATS, si la página confirma el envío, el panel pregunta «¿Has
   enviado la candidatura?» y con un clic la marca como enviada en tu seguimiento de Aplica, con la
   fecha de hoy si no tenía y el recordatorio de seguimiento a los 7 días. Sin tu clic no cambia
