@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ATS_KEYS, type AtsKey } from '../src/fill/types';
-import { detectConfirmation, headlineConfirms, OFFER_NOT_IN_CONFIRMATION, offerUrlFromConfirmation } from '../src/sent/detect';
+import { detectConfirmation, headlineConfirms, linkedinJobId, OFFER_NOT_IN_CONFIRMATION, offerUrlFromConfirmation, sentSiteFromUrl } from '../src/sent/detect';
 import { fixture, parseHtml } from './helpers/dom';
 import { FORM_URLS, formHtml } from './helpers/fill';
 
@@ -70,7 +70,7 @@ describe('página de confirmación de cada ATS', () => {
   it.each(ATS_KEYS)('%s: la detecta, con el enlace de la oferta, el puesto y la empresa', (ats) => {
     const expected = CONFIRMATIONS[ats];
     const found = detectConfirmation(parseHtml(confirmationHtml(ats), expected.url), expected.url);
-    expect(found).toEqual({ ats, offerUrl: expected.offerUrl, title: expected.title, company: expected.company });
+    expect(found).toEqual({ site: ats, offerUrl: expected.offerUrl, title: expected.title, company: expected.company });
   });
 
   it.each(ATS_KEYS)('%s: el formulario de candidatura no es la confirmación', (ats) => {
@@ -117,14 +117,14 @@ describe('página de confirmación de cada ATS', () => {
     const html =
       '<div data-ui="careers-page-content"><header><img data-ui="company-logo-img" alt="x"/><a data-ui="company-logo" href="/_/"><img alt="Empresa Ficticia S.L." src="logo.png"/></a><h1 data-ui="job-title">Desarrolladora backend</h1></header><div data-ui="application-success">Application submitted</div></div>';
     expect(detectConfirmation(parseHtml(html, url), url)).toEqual({
-      ats: 'workable',
+      site: 'workable',
       offerUrl: 'https://careers.empresaficticia.example/_/j/ABC123/',
       title: 'Desarrolladora backend',
       company: 'Empresa Ficticia S.L.',
     });
     // Sin ruta de Workable (la careers page en la raíz del dominio) basta la estructura.
     const other = 'https://careers.empresaficticia.example/gracias';
-    expect(detectConfirmation(parseHtml(html, other), other)?.ats).toBe('workable');
+    expect(detectConfirmation(parseHtml(html, other), other)?.site).toBe('workable');
     // Y una página cualquiera de ese dominio no lo es.
     expect(detectConfirmation(parseHtml('<h1>Application submitted</h1>', other), other)).toBeNull();
   });
@@ -132,7 +132,7 @@ describe('página de confirmación de cada ATS', () => {
   it('sin puesto ni empresa en la página, los deja vacíos', () => {
     const url = 'https://apply.workable.com/empresaficticia/j/ABC123/apply/';
     const found = detectConfirmation(parseHtml('<h2>Application submitted</h2>', url), url);
-    expect(found).toEqual({ ats: 'workable', offerUrl: 'https://apply.workable.com/empresaficticia/j/ABC123/', title: '', company: '' });
+    expect(found).toEqual({ site: 'workable', offerUrl: 'https://apply.workable.com/empresaficticia/j/ABC123/', title: '', company: '' });
   });
 });
 
@@ -177,5 +177,71 @@ describe('enlace de la oferta a partir de la confirmación', () => {
 
   it('Workable en el dominio propio: la oferta es /_/j/<código>/', () => {
     expect(offerUrlFromConfirmation('workable', 'https://careers.empresaficticia.example/_/j/ABC123/apply/?lng=es')).toBe('https://careers.empresaficticia.example/_/j/ABC123/');
+  });
+});
+
+describe('LinkedIn Easy Apply: la oferta ya enviada (CV-636)', () => {
+  const VIEW = 'https://www.linkedin.com/jobs/view/1000000002/';
+  const OFFER = { site: 'linkedin', offerUrl: VIEW, title: 'Desarrolladora backend', company: 'Empresa Ficticia S.L.' };
+  const linkedin = (lang: 'en' | 'es'): string => readFileSync(`tests/fixtures/sent/linkedin-${lang}.html`, 'utf8');
+  /** La misma página sin los datos internos: solo queda el texto. */
+  const withoutState = (html: string): string => html.replace(/<script[\s\S]*?<\/script>/g, '');
+  /** La misma página sin la sección del estado: solo quedan los datos internos. */
+  const withoutStatus = (html: string): string => html.replace(/<h2>(Application status|Estado de la solicitud)<\/h2>/, '').replace(/<p>(Application submitted|Solicitud enviada)<\/p>/, '');
+
+  it.each(['en', 'es'] as const)('interfaz en %s: la detecta, con el enlace limpio de la oferta, el puesto y la empresa', (lang) => {
+    const url = `${VIEW}?trackingId=x&refId=y`;
+    expect(detectConfirmation(parseHtml(linkedin(lang), url), url)).toEqual(OFFER);
+  });
+
+  it.each(['en', 'es'] as const)('interfaz en %s: basta la sección del estado', (lang) => {
+    expect(detectConfirmation(parseHtml(withoutState(linkedin(lang)), VIEW), VIEW)).toEqual(OFFER);
+  });
+
+  it('basta el estado de los datos de la página, que no depende del idioma', () => {
+    const french = withoutStatus(linkedin('en'));
+    expect(detectConfirmation(parseHtml(french, VIEW), VIEW)).toEqual(OFFER);
+  });
+
+  it('en la búsqueda, la oferta abierta (currentJobId) con su enlace de /jobs/view/', () => {
+    const url = 'https://www.linkedin.com/jobs/search/?currentJobId=1000000002&keywords=backend';
+    expect(detectConfirmation(parseHtml(linkedin('es'), url), url)?.offerUrl).toBe(VIEW);
+  });
+
+  it('una oferta sin enviar no lo es', () => {
+    const url = 'https://www.linkedin.com/jobs/search/?currentJobId=1000000002';
+    expect(detectConfirmation(parseHtml(fixture('linkedin-signed-in'), url), url)).toBeNull();
+  });
+
+  it('el estado de otra oferta (los datos de la ficha anterior tras navegar) no cuenta', () => {
+    const other = 'https://www.linkedin.com/jobs/view/1000000003/';
+    expect(detectConfirmation(parseHtml(withoutStatus(linkedin('en')), other), other)).toBeNull();
+  });
+
+  it('el estado puesto por la acción de un botón no es el de la oferta', () => {
+    const html = withoutStatus(linkedin('en')).replace('"modelStates":[{"$type"', '"modelStates":[],"action":{"state":{"$type"');
+    expect(detectConfirmation(parseHtml(html, VIEW), VIEW)).toBeNull();
+  });
+
+  it('"Application submitted" fuera de la sección del estado (en la descripción) no cuenta', () => {
+    const html = '<h2>About the job</h2><p>After the application submitted step, we call you.</p>';
+    expect(detectConfirmation(parseHtml(html, VIEW), VIEW)).toBeNull();
+  });
+
+  it('sin el puesto y la empresa en la ficha, los saca del título de la página', () => {
+    const html = withoutStatus(linkedin('en')).replace(/<main[\s\S]*<\/main>/, '<main><h2>Application status</h2><p>Application submitted</p></main>');
+    expect(detectConfirmation(parseHtml(html, VIEW), VIEW)).toEqual(OFFER);
+  });
+
+  it('el id de la oferta: /jobs/view/<id>, con nombre delante o en la búsqueda; nada fuera de LinkedIn', () => {
+    expect(linkedinJobId(VIEW)).toBe('1000000002');
+    expect(linkedinJobId('https://es.linkedin.com/jobs/view/desarrolladora-backend-at-empresa-ficticia-1000000002')).toBe('1000000002');
+    expect(linkedinJobId('https://www.linkedin.com/jobs/collections/recommended/?currentJobId=1000000002')).toBe('1000000002');
+    expect(linkedinJobId('https://www.linkedin.com/jobs/search/')).toBeNull();
+    expect(linkedinJobId('https://www.linkedin.com/feed/')).toBeNull();
+    expect(linkedinJobId('https://linkedin.example.com/jobs/view/1000000002/')).toBeNull();
+    expect(sentSiteFromUrl(VIEW)).toBe('linkedin');
+    expect(sentSiteFromUrl('https://jobs.lever.co/x/00000000-0000-0000-0000-000000000001/thanks')).toBe('lever');
+    expect(sentSiteFromUrl('https://empresa-ficticia.example/gracias')).toBeNull();
   });
 });

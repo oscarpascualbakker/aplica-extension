@@ -78,7 +78,7 @@ describe('detect.js inyectado (CV-508)', () => {
     const url = 'https://jobs.lever.co/empresaficticia/00000000-0000-0000-0000-000000000001/thanks';
     const result = run(production.detect, readFileSync('tests/fixtures/sent/lever.html', 'utf8'), url);
     expect(JSON.parse(JSON.stringify(result))).toEqual({
-      ats: 'lever',
+      site: 'lever',
       offerUrl: 'https://jobs.lever.co/empresaficticia/00000000-0000-0000-0000-000000000001',
       title: 'Desarrolladora backend',
       company: 'Empresa Ficticia S.L.',

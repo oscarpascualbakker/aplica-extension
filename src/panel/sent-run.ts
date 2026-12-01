@@ -1,17 +1,15 @@
 // Registrar la candidatura como enviada (CV-508, D-220). Sin DOM: las dependencias entran por parámetro
 // (pruebas).
 //
-// Con el panel abierto, al cargar una página de uno de los siete ATS, el panel inyecta detect.js. Si es la
-// página de confirmación, busca la candidatura: primero la que el panel ya conocía de esa pestaña (la oferta
+// Con el panel abierto, al cargar una página de uno de los siete ATS o una oferta de LinkedIn (CV-636), el
+// panel inyecta detect.js. Si es la página de confirmación (o la oferta de LinkedIn ya enviada), busca la candidatura: primero la que el panel ya conocía de esa pestaña (la oferta
 // que leyó o guardó antes en el mismo ATS); si no, la de la cuenta con el enlace de la oferta, o el puesto y
 // la empresa (offers/match). Si no está en la cuenta, propone crearla ya como enviada. Nada cambia hasta que
 // la persona pulsa: el aviso pregunta y un clic la marca.
 
 import { STAGES_BEFORE_SENT, type ApiClient, type ApplicationRef, type OfferPayload } from '../api';
-import { atsFromUrl } from '../fill/ats';
-import { ATS_KEYS } from '../fill/types';
 import type { ExtractedOffer } from '../extract/types';
-import { OFFER_NOT_IN_CONFIRMATION, type Confirmation } from '../sent/detect';
+import { linkedinJobId, OFFER_NOT_IN_CONFIRMATION, SENT_SITES, sentSiteFromUrl, type Confirmation } from '../sent/detect';
 
 /** Lo que el panel sabe de una pestaña mientras está abierto (solo en memoria, nunca en `storage.*`). */
 export type Remembered = {
@@ -47,11 +45,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Valida lo que devuelve el script inyectado: solo se acepta el formato esperado. */
 export function parseConfirmation(value: unknown): Confirmation | null {
   if (!isRecord(value)) return null;
-  const { ats, offerUrl, title, company } = value;
-  if (typeof ats !== 'string' || !(ATS_KEYS as readonly string[]).includes(ats)) return null;
+  const { site, offerUrl, title, company } = value;
+  if (typeof site !== 'string' || !(SENT_SITES as readonly string[]).includes(site)) return null;
   if (typeof offerUrl !== 'string' || !/^https?:\/\//i.test(offerUrl)) return null;
   if (typeof title !== 'string' || typeof company !== 'string') return null;
-  return { ats: ats as Confirmation['ats'], offerUrl, title, company };
+  return { site: site as Confirmation['site'], offerUrl, title, company };
 }
 
 function hostOf(url: string): string | null {
@@ -62,9 +60,14 @@ function hostOf(url: string): string | null {
   }
 }
 
-/** Lo recordado vale para esta página solo si es del mismo sitio del ATS (no se ha ido a otra oferta). */
+/**
+ * Lo recordado vale para esta página solo si es del mismo sitio del ATS (no se ha ido a otra oferta). En
+ * LinkedIn todas las ofertas son del mismo sitio: ahí tiene que ser la misma oferta (CV-636).
+ */
 function rememberedFor(remembered: Remembered | undefined, tabUrl: string): Remembered | null {
   if (!remembered) return null;
+  const jobId = linkedinJobId(tabUrl);
+  if (jobId !== null) return linkedinJobId(remembered.pageUrl) === jobId ? remembered : null;
   const host = hostOf(tabUrl);
   return host !== null && host === hostOf(remembered.pageUrl) ? remembered : null;
 }
@@ -97,14 +100,14 @@ function newOffer(confirmation: Confirmation, offer: Remembered['offer']): Offer
     work_mode: null,
     salary: '',
     description: '',
-    portal: confirmation.ats,
+    portal: confirmation.site,
     force: false,
     sent: true,
   };
 }
 
 /**
- * ¿Es la pestaña la confirmación de un ATS? Si lo es, la candidatura que propone el aviso; si no, o si la
+ * ¿Es la pestaña la confirmación de un ATS (o una oferta de LinkedIn ya enviada)? Si lo es, la candidatura que propone el aviso; si no, o si la
  * candidatura ya está enviada o más allá, null. Solo lee: no cambia nada en la cuenta.
  */
 export async function findSentCandidate(
@@ -115,7 +118,7 @@ export async function findSentCandidate(
   client: ApiClient,
   deps: SentDeps,
 ): Promise<SentCandidate | 'unauthenticated' | null> {
-  if (!atsFromUrl(tabUrl)) return null;
+  if (!sentSiteFromUrl(tabUrl)) return null;
   let confirmation: Confirmation | null;
   try {
     confirmation = parseConfirmation(await deps.detect(tabId));
@@ -128,7 +131,7 @@ export async function findSentCandidate(
   const known = rememberedFor(remembered, tabUrl);
   if (known?.application) return proposable(known.application);
   // Workday no dice la oferta en su confirmación: sin la oferta recordada, no se adivina (CV-543).
-  if (!known?.offer && OFFER_NOT_IN_CONFIRMATION.includes(confirmation.ats)) return null;
+  if (!known?.offer && OFFER_NOT_IN_CONFIRMATION.includes(confirmation.site)) return null;
 
   const query = {
     url: known?.offer?.url ?? confirmation.offerUrl,

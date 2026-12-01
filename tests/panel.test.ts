@@ -77,7 +77,11 @@ function setup(overrides: Partial<Env> = {}): Env {
         return Promise.resolve();
       },
     },
-    scripting: { executeScript: () => env.extract().then((result) => [{ result }]) },
+    // detect.js (el aviso de enviada, CV-636) también se inyecta en LinkedIn: aquí nunca es una oferta enviada.
+    scripting: {
+      executeScript: ({ files }: { files?: string[] }) =>
+        files?.[0] === 'detect.js' ? Promise.resolve([{ result: null }]) : env.extract().then((result) => [{ result }]),
+    },
   });
   vi.stubGlobal(
     'fetch',
