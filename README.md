@@ -390,7 +390,10 @@ removed from the production bundle by a build constant, and a test checks it.
 InfoJobs,
 Indeed and Glassdoor come from captures made this way in November 2026 (CV-522), and the
 LinkedIn signed-in extractor was checked against a capture of the search view
-(`/jobs/search-results/?currentJobId=`) as well as `/jobs/view/<id>`.
+(`/jobs/search-results/?currentJobId=`) as well as `/jobs/view/<id>`. In December 2026 LinkedIn
+dropped the `JobDetails_AboutTheJob_<id>` key the extractor relied on (CV-645): it now tries a chain
+of anchors, none of them the visible heading text, and both views have a fixture of that layout
+(`linkedin-signed-in-search`, `linkedin-signed-in-view`).
 
 ### Load the unpacked extension
 

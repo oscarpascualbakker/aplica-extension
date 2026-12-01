@@ -194,18 +194,40 @@ const PRECEDING = 2;
 /** Salario en una etiqueta de la tarjeta: una cifra con moneda. */
 const SALARY_LABEL = /(?:[€$£]|\b(?:EUR|USD|GBP)\b)\s*\d|\d[\d.,]*\s*[kK]?\s*(?:[€$£]|\b(?:EUR|USD|GBP)\b)/;
 
+/**
+ * El bloque "About the job" de LinkedIn con sesión y la caja con su descripción. Varias estrategias,
+ * de la más precisa a la más general, para que un cambio de LinkedIn no deje la lectura en blanco
+ * (CV-645):
+ *
+ * 1. `componentkey="JobDetails_AboutTheJob_<id>"`, el anclaje de nov. 2026.
+ * 2. La primera `data-testid="expandable-text-box"` fuera de los bloques con nombre
+ *    (`componentkey="JobDetails…"`: "About the company", "Premium Company Insights"…) y de las
+ *    listas. Desde dic. 2026 el bloque de la oferta lleva un `componentkey` aleatorio, pero esos
+ *    otros bloques, que también tienen cajas así, siguen con nombre.
+ *
+ * Ninguna depende del texto visible ("About the job", "Acerca del empleo"), que cambia con el idioma.
+ */
+function linkedinAboutTheJob(doc: Document): { about: Element; box: Element | null } | null {
+  const named = doc.querySelector('[componentkey^="JobDetails_AboutTheJob_"]');
+  if (named) return { about: named, box: named.querySelector('[data-testid="expandable-text-box"]') };
+  const box = Array.from(doc.querySelectorAll('[data-testid="expandable-text-box"]')).find(
+    (el) => !el.closest('[componentkey^="JobDetails"], li'),
+  );
+  return box ? { about: box, box } : null;
+}
+
 // LinkedIn con sesión iniciada (interfaz de 2026): las clases están ofuscadas y no hay JSON-LD.
-// Anclas estables: `componentkey="JobDetails_AboutTheJob_<id>"` con la descripción en
-// `data-testid="expandable-text-box"`, y la tarjeta de arriba, que es la del último enlace a una
-// empresa antes de "About the job" (en la búsqueda, la lista de la izquierda tiene otros antes).
-// En la tarjeta, el primer párrafo después de la empresa es el puesto y el siguiente empieza por
-// la ubicación ("Ciudad, Región, País · hace 1 semana · ..."); las etiquetas son enlaces con la
-// modalidad, la jornada y, si lo publica, el salario.
+// La descripción va en el bloque "About the job" (`linkedinAboutTheJob`), y la tarjeta de arriba
+// es la del último enlace a una empresa antes de ese bloque (en la búsqueda, la lista de la
+// izquierda tiene otros antes). En la tarjeta, el primer párrafo después de la empresa es el puesto
+// y el siguiente empieza por la ubicación ("Ciudad, Región, País · hace 1 semana · ..."); las
+// etiquetas son enlaces con la modalidad, la jornada y, si lo publica, el salario.
 const linkedinSignedIn: PortalExtractor = (doc) => {
-  const about = doc.querySelector('[componentkey^="JobDetails_AboutTheJob_"]');
-  if (!about) return {};
+  const found = linkedinAboutTheJob(doc);
+  if (!found) return {};
+  const { about } = found;
   // La descripción, sin el botón "… more" que la despliega (va dentro de la caja).
-  const box = about.querySelector('[data-testid="expandable-text-box"]')?.cloneNode(true) as Element | undefined;
+  const box = found.box?.cloneNode(true) as Element | undefined;
   box?.querySelectorAll('[data-testid="expandable-text-button"], button').forEach((el) => {
     el.remove();
   });
