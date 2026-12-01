@@ -524,3 +524,24 @@ describe('marcar como enviada (CV-508, D-220)', () => {
     expect(JSON.parse(init.body as string)).toMatchObject({ sent: true });
   });
 });
+
+describe('reportExtraction (CV-539, CV-647, D-283)', () => {
+  it('envía un cuerpo con exactamente portal, version, ok y missing, aunque se cuelen más campos', async () => {
+    const { api, fetchMock } = client(() => Promise.resolve(new Response(null, { status: 204 })));
+    const report = { portal: 'lever', version: '1.0.0', ok: false, missing: ['title', 'description'], url: 'https://x.test/', title: 'Contenido' };
+    const result = await api.reportExtraction('tok', report as Parameters<typeof api.reportExtraction>[1]);
+    expect(result.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.test/api/ext/v1/extraction-reports');
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['missing', 'ok', 'portal', 'version']);
+    expect(body).toEqual({ portal: 'lever', version: '1.0.0', ok: false, missing: ['title', 'description'] });
+  });
+
+  it('con una lectura correcta envía missing: []', async () => {
+    const { api, fetchMock } = client(() => Promise.resolve(new Response(null, { status: 204 })));
+    await api.reportExtraction('tok', { portal: 'lever', version: '1.0.0', ok: true, missing: [] });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ portal: 'lever', version: '1.0.0', ok: true, missing: [] });
+  });
+});
