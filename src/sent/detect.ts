@@ -15,6 +15,7 @@ import { atsFromDocument, atsFromUrl } from '../fill/ats';
 import { ATS_KEYS, type AtsKey } from '../fill/types';
 import { MAX_FIELD } from '../extract/types';
 import { EXTRACTORS } from '../extract/portals';
+import { createResolver } from '../extract/selectors';
 import { clip, inlineText } from '../extract/text';
 
 /** Dónde se detecta el envío: los siete ATS y LinkedIn (Easy Apply, CV-636). */
@@ -304,9 +305,12 @@ function linkedinApplyState(doc: Document, jobId: string): boolean {
   return false;
 }
 
-/** Puesto y empresa: los de la ficha (el extractor de LinkedIn) o, si no los dice, los del título de la página. */
+/**
+ * Puesto y empresa: los de la ficha (el extractor de LinkedIn) o, si no los dice, los del título de la página. Con los
+ * selectores empaquetados: detect.js se inyecta aparte y no recibe los remotos (CV-646, D-282).
+ */
 function linkedinNames(doc: Document): { title: string; company: string } {
-  const offer = EXTRACTORS.linkedin?.(doc) ?? {};
+  const offer = EXTRACTORS.linkedin?.(doc, createResolver('linkedin')) ?? {};
   if (offer.title && offer.company) return { title: offer.title, company: offer.company };
   // "Puesto | Empresa | LinkedIn" en la ficha; en la búsqueda el título es otro y no vale.
   const parts = inlineText(doc.title).split(' | ');

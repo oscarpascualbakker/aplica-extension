@@ -1,16 +1,18 @@
 // Extracción de la oferta de la página (CV-504). Orden: JSON-LD, extractor del portal y, si no
 // hay descripción, el texto que la persona tenía seleccionado. Función pura sobre un Document
-// para poder probarla con fixtures; la carga en la página la hace inject.ts.
+// para poder probarla con fixtures; la carga en la página la hace inject.ts. `remote` son los
+// selectores remotos ya validados (CV-646, D-282): se prueban antes que los empaquetados.
 
 import { atsFromDocument } from '../fill/ats';
 import { parseJsonLd } from './jsonld';
 import { EXTRACTORS, portalFromHost } from './portals';
+import { createResolver, hasExtractor, type RemoteSelectors } from './selectors';
 import { clip, inlineText } from './text';
 import { MAX_DESCRIPTION, MAX_FIELD, type ExtractedOffer, type OfferFields } from './types';
 
 const TEXT_FIELDS = ['title', 'company', 'location', 'salary'] as const;
 
-export function extractOffer(doc: Document, hostname: string, selection: string): ExtractedOffer {
+export function extractOffer(doc: Document, hostname: string, selection: string, remote: RemoteSelectors = {}): ExtractedOffer {
   // Workable en el dominio propio de la empresa (CV-543): el host no lo dice, la estructura de la página sí.
   const byHost = portalFromHost(hostname);
   const portal = byHost === 'other' && atsFromDocument(doc) === 'workable' ? 'workable' : byHost;
@@ -26,8 +28,8 @@ export function extractOffer(doc: Document, hostname: string, selection: string)
 
   // El extractor del portal completa lo que el JSON-LD no trae.
   const extractor = EXTRACTORS[portal];
-  if (extractor) {
-    const extra = extractor(doc);
+  if (extractor && hasExtractor(portal)) {
+    const extra = extractor(doc, createResolver(portal, remote));
     for (const key of TEXT_FIELDS) if (!fields[key]) fields[key] = extra[key] ?? '';
     if (!fields.description) fields.description = extra.description ?? '';
     fields.workMode ??= extra.workMode ?? null;

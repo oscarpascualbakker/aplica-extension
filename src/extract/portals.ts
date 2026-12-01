@@ -7,10 +7,14 @@
 // La modalidad solo se deduce de etiquetas claras o atributos estructurados, nunca del texto
 // libre de la oferta.
 
+import { allEls, closestAny, firstEl, unionEls, type Resolver } from './selectors';
 import { elementToText, inlineText } from './text';
 import type { OfferFields, PortalKey, WorkMode } from './types';
 
-export type PortalExtractor = (doc: Document) => Partial<OfferFields>;
+// Cada selector CSS pasa por un hueco con nombre (`slot('title')`, CV-646, D-282): la lista de huecos
+// y sus selectores empaquetados está en selectors.ts, y la web puede añadir otros que se prueban antes.
+// Aquí queda la lógica (expresiones regulares, recorridos del DOM, profundidades), que no es configurable.
+export type PortalExtractor = (doc: Document, slot: Resolver) => Partial<OfferFields>;
 
 /** Clave del portal por el hostname de la pestaña. */
 export function portalFromHost(hostname: string): PortalKey {
@@ -33,13 +37,28 @@ export function portalFromHost(hostname: string): PortalKey {
   return 'other';
 }
 
-function textOf(doc: ParentNode, selector: string): string {
-  const el = doc.querySelector(selector);
-  return el ? inlineText(el.textContent) : '';
+/** Texto del primer elemento que exista con texto no vacío, probando los selectores en orden. */
+function textOf(root: ParentNode, selectors: string[]): string {
+  for (const selector of selectors) {
+    const text = inlineText(firstEl(root, [selector])?.textContent);
+    if (text) return text;
+  }
+  return '';
 }
 
-function attrOf(doc: ParentNode, selector: string, attribute: string): string {
-  return inlineText(doc.querySelector(selector)?.getAttribute(attribute));
+/** Valor del atributo del primer elemento que exista con ese atributo no vacío. */
+function attrOf(root: ParentNode, selectors: string[], attribute: string): string {
+  for (const selector of selectors) {
+    const value = inlineText(firstEl(root, [selector])?.getAttribute(attribute));
+    if (value) return value;
+  }
+  return '';
+}
+
+/** Texto (con su estructura) del primer elemento que exista, o vacío. */
+function bodyOf(root: ParentNode, selectors: string[]): string {
+  const el = firstEl(root, selectors);
+  return el ? elementToText(el) : '';
 }
 
 /** Descripción de varios bloques, uno tras otro. */
@@ -56,82 +75,72 @@ export function workModeFromLabel(label: string): WorkMode | null {
   return null;
 }
 
-const greenhouse: PortalExtractor = (doc) => {
-  const titleTag = textOf(doc, 'title');
+const greenhouse: PortalExtractor = (doc, slot) => {
+  const titleTag = textOf(doc, slot('pageTitle'));
   const atCompany = /^Job Application for .+ at (.+)$/.exec(titleTag)?.[1] ?? '';
-  const logo = attrOf(doc, 'img[alt$=" Logo"]', 'alt').replace(/ Logo$/, '');
-  const description = doc.querySelector('.job__description');
+  const logo = attrOf(doc, slot('logo'), 'alt').replace(/ Logo$/, '');
   return {
-    title: textOf(doc, '.job__title h1'),
+    title: textOf(doc, slot('title')),
     company: logo || inlineText(atCompany),
-    location: textOf(doc, '.job__location div'),
-    description: description ? elementToText(description) : '',
+    location: textOf(doc, slot('location')),
+    description: bodyOf(doc, slot('description')),
   };
 };
 
-const lever: PortalExtractor = (doc) => {
-  const logo = attrOf(doc, '.main-header-logo img', 'alt').replace(/ logo$/i, '');
-  const sections = Array.from(doc.querySelectorAll('.posting-page .section.page-centered')).filter(
+const lever: PortalExtractor = (doc, slot) => {
+  const logo = attrOf(doc, slot('logo'), 'alt').replace(/ logo$/i, '');
+  const sections = allEls(doc, slot('sections')).filter(
     (el) => !el.classList.contains('posting-header') && !el.classList.contains('last-section-apply'),
   );
   return {
-    title: textOf(doc, '.posting-headline h2'),
+    title: textOf(doc, slot('title')),
     company: logo,
-    location: textOf(doc, '.posting-categories .location'),
-    workMode: workModeFromLabel(textOf(doc, '.posting-categories .workplaceTypes')),
+    location: textOf(doc, slot('location')),
+    workMode: workModeFromLabel(textOf(doc, slot('workMode'))),
     description: blocksText(sections),
   };
 };
 
-const smartrecruiters: PortalExtractor = (doc) => {
-  const parts = ['addressLocality', 'addressRegion', 'addressCountry']
-    .map((prop) => attrOf(doc, `[itemprop="${prop}"]`, 'content'))
-    .filter(Boolean);
-  const description = doc.querySelector('[itemprop="description"]');
+const smartrecruiters: PortalExtractor = (doc, slot) => {
+  // Un hueco por parte de la dirección (CV-646): los selectores se construían con una plantilla.
+  const parts = ['addressLocality', 'addressRegion', 'addressCountry'].map((part) => attrOf(doc, slot(part), 'content')).filter(Boolean);
   return {
-    title: textOf(doc, '[itemprop="title"]'),
-    company: attrOf(doc, '[itemprop="hiringOrganization"] [itemprop="name"]', 'content'),
+    title: textOf(doc, slot('title')),
+    company: attrOf(doc, slot('company'), 'content'),
     location: [...new Set(parts)].join(', '),
-    workMode: workModeFromLabel(attrOf(doc, 'spl-job-location', 'workplacetype')),
-    description: description ? elementToText(description) : '',
+    workMode: workModeFromLabel(attrOf(doc, slot('workMode'), 'workplacetype')),
+    description: bodyOf(doc, slot('description')),
   };
 };
 
-const teamtailor: PortalExtractor = (doc) => {
-  const description = doc.querySelector('main .prose');
-  return {
-    title: textOf(doc, 'main h1'),
-    company: attrOf(doc, 'meta[property="og:site_name"]', 'content'),
-    description: description ? elementToText(description) : '',
-  };
-};
+const teamtailor: PortalExtractor = (doc, slot) => ({
+  title: textOf(doc, slot('title')),
+  company: attrOf(doc, slot('company'), 'content'),
+  description: bodyOf(doc, slot('description')),
+});
 
-const personio: PortalExtractor = (doc) => {
-  const items = Array.from(doc.querySelectorAll('.jb-description-item')).map((item) => {
-    const heading = textOf(item, '.detail-block-title');
-    const body = item.querySelector('.detail-block-description');
-    return [heading, body ? elementToText(body) : ''].filter(Boolean).join('\n\n');
+const personio: PortalExtractor = (doc, slot) => {
+  const items = allEls(doc, slot('item')).map((item) => {
+    const heading = textOf(item, slot('itemTitle'));
+    return [heading, bodyOf(item, slot('itemBody'))].filter(Boolean).join('\n\n');
   });
   return {
-    title: textOf(doc, 'h1.job-position-title'),
-    company: attrOf(doc, '.logo-wrapper img', 'alt') || attrOf(doc, 'a.logo-wrapper', 'aria-label'),
-    location: textOf(doc, '[class*="TruncatedLocations_locationText"]'),
+    title: textOf(doc, slot('title')),
+    company: attrOf(doc, slot('logo'), 'alt') || attrOf(doc, slot('logoLink'), 'aria-label'),
+    location: textOf(doc, slot('location')),
     description: items.filter(Boolean).join('\n\n'),
   };
 };
 
-const factorial: PortalExtractor = (doc) => {
-  const description = doc.querySelector('.styledText');
-  return {
-    title: textOf(doc, 'h1'),
-    company: attrOf(doc, 'img.topNav__logo', 'alt').replace(/ logo$/i, ''),
-    description: description ? elementToText(description) : '',
-  };
-};
+const factorial: PortalExtractor = (doc, slot) => ({
+  title: textOf(doc, slot('title')),
+  company: attrOf(doc, slot('logo'), 'alt').replace(/ logo$/i, ''),
+  description: bodyOf(doc, slot('description')),
+});
 
 /** Valor de un `li.list-item` de Tecnoempleo a partir de su etiqueta ("Ubicación", "Salario"). */
-function tecnoempleoItem(doc: Document, label: string): string {
-  for (const li of Array.from(doc.querySelectorAll('li.list-item'))) {
+function tecnoempleoItem(doc: Document, slot: Resolver, label: string): string {
+  for (const li of allEls(doc, slot('listItem'))) {
     const spans = Array.from(li.querySelectorAll(':scope > span'));
     const last = spans[spans.length - 1];
     if (last && inlineText(last.textContent) === label) return inlineText(spans[0]?.textContent);
@@ -139,38 +148,37 @@ function tecnoempleoItem(doc: Document, label: string): string {
   return '';
 }
 
-const tecnoempleo: PortalExtractor = (doc) => {
-  const heading = doc.querySelector('h1[itemprop="title"]');
+const tecnoempleo: PortalExtractor = (doc, slot) => {
+  const heading = firstEl(doc, slot('title'));
   const clone = heading?.cloneNode(true) as Element | undefined;
-  clone?.querySelectorAll('.badge').forEach((badge) => {
-    badge.remove();
-  });
-  const description = doc.querySelector('[itemprop="description"] > div');
+  if (clone) {
+    for (const badge of unionEls(clone, slot('titleBadge'))) badge.remove();
+  }
   return {
     title: inlineText(clone?.textContent),
-    company: textOf(doc, 'a[href*="/re-"] > [itemprop="name"]'),
-    location: tecnoempleoItem(doc, 'Ubicación'),
-    salary: tecnoempleoItem(doc, 'Salario'),
-    description: description ? elementToText(description) : '',
+    company: textOf(doc, slot('company')),
+    location: tecnoempleoItem(doc, slot, 'Ubicación'),
+    salary: tecnoempleoItem(doc, slot, 'Salario'),
+    description: bodyOf(doc, slot('description')),
   };
 };
 
-const infoempleo: PortalExtractor = (doc) => {
-  const location = textOf(doc, 'ul.details li.block');
-  let title = textOf(doc, '.main-title h1');
+const infoempleo: PortalExtractor = (doc, slot) => {
+  const location = textOf(doc, slot('location'));
+  let title = textOf(doc, slot('title'));
   // El h1 de Infoempleo termina en " en <ubicación>".
   if (location && title.endsWith(` en ${location}`)) title = title.slice(0, -` en ${location}`.length);
-  const offer = doc.querySelector('.offer')?.cloneNode(true) as Element | undefined;
-  offer?.querySelectorAll('h3.l1-hide').forEach((heading) => {
-    heading.remove();
-  });
+  const offer = firstEl(doc, slot('offer'))?.cloneNode(true) as Element | undefined;
+  if (offer) {
+    for (const heading of unionEls(offer, slot('offerExclude'))) heading.remove();
+  }
   let salary = '';
-  for (const li of Array.from(doc.querySelectorAll('.offer-excerpt li'))) {
-    if (textOf(li, 'h3') === 'Salario') salary = textOf(li, 'p');
+  for (const li of allEls(doc, slot('excerptItem'))) {
+    if (textOf(li, slot('excerptLabel')) === 'Salario') salary = textOf(li, slot('excerptValue'));
   }
   return {
     title,
-    company: textOf(doc, '.companyname a'),
+    company: textOf(doc, slot('company')),
     location,
     salary: /\d/.test(salary) ? salary : '',
     description: offer ? elementToText(offer) : '',
@@ -178,15 +186,12 @@ const infoempleo: PortalExtractor = (doc) => {
 };
 
 // Página de invitado de LinkedIn (/jobs/view/<id> sin sesión).
-const linkedinGuest: PortalExtractor = (doc) => {
-  const description = doc.querySelector('.show-more-less-html__markup');
-  return {
-    title: textOf(doc, 'h1.top-card-layout__title'),
-    company: textOf(doc, '.topcard__org-name-link'),
-    location: textOf(doc, '.topcard__flavor--bullet'),
-    description: description ? elementToText(description) : '',
-  };
-};
+const linkedinGuest: PortalExtractor = (doc, slot) => ({
+  title: textOf(doc, slot('guestTitle')),
+  company: textOf(doc, slot('guestCompany')),
+  location: textOf(doc, slot('guestLocation')),
+  description: bodyOf(doc, slot('guestDescription')),
+});
 
 /** `b` va antes que `a` en el documento (Node.DOCUMENT_POSITION_PRECEDING). */
 const PRECEDING = 2;
@@ -207,12 +212,11 @@ const SALARY_LABEL = /(?:[€$£]|\b(?:EUR|USD|GBP)\b)\s*\d|\d[\d.,]*\s*[kK]?\s*
  *
  * Ninguna depende del texto visible ("About the job", "Acerca del empleo"), que cambia con el idioma.
  */
-function linkedinAboutTheJob(doc: Document): { about: Element; box: Element | null } | null {
-  const named = doc.querySelector('[componentkey^="JobDetails_AboutTheJob_"]');
-  if (named) return { about: named, box: named.querySelector('[data-testid="expandable-text-box"]') };
-  const box = Array.from(doc.querySelectorAll('[data-testid="expandable-text-box"]')).find(
-    (el) => !el.closest('[componentkey^="JobDetails"], li'),
-  );
+function linkedinAboutTheJob(doc: Document, slot: Resolver): { about: Element; box: Element | null } | null {
+  const named = firstEl(doc, slot('aboutTheJob'));
+  if (named) return { about: named, box: firstEl(named, slot('descriptionBox')) };
+  const exclude = slot('descriptionBoxExclude');
+  const box = allEls(doc, slot('descriptionBox')).find((el) => !closestAny(el, exclude));
   return box ? { about: box, box } : null;
 }
 
@@ -222,18 +226,18 @@ function linkedinAboutTheJob(doc: Document): { about: Element; box: Element | nu
 // izquierda tiene otros antes). En la tarjeta, el primer párrafo después de la empresa es el puesto
 // y el siguiente empieza por la ubicación ("Ciudad, Región, País · hace 1 semana · ..."); las
 // etiquetas son enlaces con la modalidad, la jornada y, si lo publica, el salario.
-const linkedinSignedIn: PortalExtractor = (doc) => {
-  const found = linkedinAboutTheJob(doc);
+const linkedinSignedIn: PortalExtractor = (doc, slot) => {
+  const found = linkedinAboutTheJob(doc, slot);
   if (!found) return {};
   const { about } = found;
   // La descripción, sin el botón "… more" que la despliega (va dentro de la caja).
   const box = found.box?.cloneNode(true) as Element | undefined;
-  box?.querySelectorAll('[data-testid="expandable-text-button"], button').forEach((el) => {
-    el.remove();
-  });
+  if (box) {
+    for (const el of unionEls(box, slot('descriptionButton'))) el.remove();
+  }
   const fields: Partial<OfferFields> = { description: box ? elementToText(box) : '' };
 
-  const companyLink = Array.from(doc.querySelectorAll('a[href*="/company/"]'))
+  const companyLink = allEls(doc, slot('companyLink'))
     .filter((a) => (about.compareDocumentPosition(a) & PRECEDING) !== 0 && inlineText(a.textContent) !== '')
     .at(-1);
   if (!companyLink) return fields;
@@ -242,20 +246,20 @@ const linkedinSignedIn: PortalExtractor = (doc) => {
   // Se sube desde la empresa hasta el bloque que tiene, detrás de ella, el puesto y la ubicación.
   let card: Element | null = companyLink.parentElement;
   for (let depth = 0; card && depth < 8; depth++, card = card.parentElement) {
-    const after = Array.from(card.querySelectorAll('p')).filter(
+    const after = allEls(card, slot('cardText')).filter(
       (p) => (companyLink.compareDocumentPosition(p) & PRECEDING) === 0 && !companyLink.contains(p) && inlineText(p.textContent) !== '',
     );
     const [titleP, metaP] = after;
     if (!titleP || !metaP) continue;
     fields.title = inlineText(titleP.textContent);
-    fields.location = inlineText(metaP.querySelector('span')?.textContent ?? metaP.textContent).split(' · ')[0] ?? '';
+    fields.location = inlineText(firstEl(metaP, slot('cardLocation'))?.textContent ?? metaP.textContent).split(' · ')[0] ?? '';
     break;
   }
 
   // Las etiquetas van en un bloque aparte, entre la tarjeta y "About the job".
   const between = (el: Element): boolean =>
     (companyLink.compareDocumentPosition(el) & PRECEDING) === 0 && (about.compareDocumentPosition(el) & PRECEDING) !== 0;
-  const labels = Array.from(doc.querySelectorAll('a span span'))
+  const labels = allEls(doc, slot('labels'))
     .filter(between)
     .map((el) => inlineText(el.textContent))
     .filter((label) => label.length <= 60);
@@ -283,35 +287,34 @@ function leafTexts(root: ParentNode | null | undefined): string[] {
 // datos (ubicación, modalidad, salario, experiencia, contrato) sin etiquetas: se reconoce cada
 // uno por su forma. El cuerpo son dos artículos, "Requisitos" y "Descripción"; el tercero
 // ("N inscritos...") no es de la oferta.
-const infojobs: PortalExtractor = (doc) => {
-  const items = Array.from(doc.querySelectorAll('.ij-OfferDetailHeader-detailsList-item')).map((item) => inlineText(item.textContent));
+const infojobs: PortalExtractor = (doc, slot) => {
+  const items = allEls(doc, slot('detailsItem')).map((item) => inlineText(item.textContent));
   let workMode: WorkMode | null = null;
   let salary = '';
   for (const item of items) {
     workMode ??= workModeFromLabel(item);
     if (!salary && SALARY_TEXT.test(item)) salary = item;
   }
-  const articles = Array.from(doc.querySelectorAll('.ij-OfferDetailPage-mainContent-container > article'))
-    .filter((article) => ['Descripción', 'Requisitos'].includes(textOf(article, 'h3')))
+  const articleTitle = (article: Element): string => textOf(article, slot('articleTitle'));
+  const articles = allEls(doc, slot('article'))
+    .filter((article) => ['Descripción', 'Requisitos'].includes(articleTitle(article)))
     .map((article) => {
       // Los conocimientos son etiquetas seguidas, sin separador: se pasan a "PHP, Python".
       const clone = article.cloneNode(true) as Element;
-      clone.querySelectorAll('.ij-OfferDetailRequirements-requiredSkills').forEach((skills) => {
-        skills.textContent = Array.from(skills.querySelectorAll('.sui-AtomTag-label'))
+      for (const skills of unionEls(clone, slot('skills'))) {
+        skills.textContent = allEls(skills, slot('skillLabel'))
           .map((label) => inlineText(label.textContent))
           .filter(Boolean)
           .join(', ');
-      });
+      }
       return clone;
     });
   // La descripción primero, como la lee la persona; los requisitos después.
-  articles.sort((a, b) => Number(textOf(b, 'h3') === 'Descripción') - Number(textOf(a, 'h3') === 'Descripción'));
+  articles.sort((a, b) => Number(articleTitle(b) === 'Descripción') - Number(articleTitle(a) === 'Descripción'));
   const first = items[0] ?? '';
   return {
-    title: textOf(doc, '.ij-OfferDetailHeader-title h1'),
-    company:
-      textOf(doc, '.ij-OfferDetailHeader-companyLogo-companyName') ||
-      attrOf(doc, '.ij-OfferDetailHeader-companyLogo img', 'alt').replace(/ - Ofertas de trabajo$/, ''),
+    title: textOf(doc, slot('title')),
+    company: textOf(doc, slot('company')) || attrOf(doc, slot('logo'), 'alt').replace(/ - Ofertas de trabajo$/, ''),
     location: first && !workModeFromLabel(first) && !SALARY_TEXT.test(first) ? first : '',
     workMode,
     salary,
@@ -324,20 +327,19 @@ const infojobs: PortalExtractor = (doc) => {
 // los `data-testid` de la oferta abierta (`vj-*`, `company-info-metadata`,
 // `structured-job-summary`), que no llevan las tarjetas de la lista. En la cabecera, la empresa
 // es un enlace o `vj-company-name`, y luego vienen la nota ("·", "4.8") y la ubicación.
-const indeed: PortalExtractor = (doc) => {
-  const meta = doc.querySelector('[data-testid="company-info-metadata"]');
-  const company = textOf(doc, '[data-testid="vj-company-name"]') || inlineText(meta?.querySelector('a')?.textContent);
+const indeed: PortalExtractor = (doc, slot) => {
+  const meta = firstEl(doc, slot('companyInfo'));
+  const company = textOf(doc, slot('company')) || (meta ? textOf(meta, slot('companyLink')) : '');
   const location =
     leafTexts(meta).find((text) => text !== company && text !== '·' && !/^\d(?:[.,]\d)?$/.test(text) && !SALARY_TEXT.test(text)) ?? '';
-  const summary = leafTexts(doc.querySelector('[data-testid="structured-job-summary"]'));
-  const description = doc.querySelector('.simple-job-description-html') ?? doc.querySelector('#jobDescriptionText');
+  const summary = leafTexts(firstEl(doc, slot('summary')));
   return {
-    title: textOf(doc, '[data-testid="vj-job-title"]'),
+    title: textOf(doc, slot('title')),
     company,
     location,
     workMode: summary.map(workModeFromLabel).find(Boolean) ?? null,
     salary: summary.find((text) => SALARY_TEXT.test(text)) ?? '',
-    description: description ? elementToText(description) : '',
+    description: bodyOf(doc, slot('description')),
   };
 };
 
@@ -346,23 +348,22 @@ const indeed: PortalExtractor = (doc) => {
 // (`JobDetails_jobDescription__<hash>`): se buscan por el prefijo. La cabecera de la oferta
 // abierta es `data-test="job-details-header"`; las tarjetas de la lista tienen sus propios
 // `job-title` y `emp-location`, que no cuentan.
-const glassdoor: PortalExtractor = (doc) => {
-  const header = doc.querySelector('[data-test="job-details-header"]');
+const glassdoor: PortalExtractor = (doc, slot) => {
+  const header = firstEl(doc, slot('header'));
   if (!header) return {};
-  const description = doc.querySelector('[class*="JobDetails_jobDescription"]');
   return {
-    title: textOf(header, 'h1[id^="jd-job-title"]') || textOf(header, 'h1'),
-    company: textOf(header, '[class*="EmployerProfile_employerNameHeading"]'),
-    location: textOf(header, '[data-test="location"]'),
-    salary: textOf(header, '[data-test="detailSalary"]').replace(/\s*\(.*\)$/, ''),
-    description: description ? elementToText(description) : '',
+    title: textOf(header, slot('title')),
+    company: textOf(header, slot('company')),
+    location: textOf(header, slot('location')),
+    salary: textOf(header, slot('salary')).replace(/\s*\(.*\)$/, ''),
+    description: bodyOf(doc, slot('description')),
   };
 };
 
 // LinkedIn: la página de invitado y, si no está, la de con sesión.
-const linkedin: PortalExtractor = (doc) => {
-  const guest = linkedinGuest(doc);
-  return guest.title || guest.description ? guest : linkedinSignedIn(doc);
+const linkedin: PortalExtractor = (doc, slot) => {
+  const guest = linkedinGuest(doc, slot);
+  return guest.title || guest.description ? guest : linkedinSignedIn(doc, slot);
 };
 
 export const EXTRACTORS: Partial<Record<PortalKey, PortalExtractor>> = {

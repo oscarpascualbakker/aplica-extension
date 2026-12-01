@@ -82,7 +82,9 @@ function setup(overrides: Partial<Env> = {}): Env {
       onRemoved: { addListener: () => undefined },
     },
     scripting: {
-      executeScript: ({ files }: { files?: string[] }) => {
+      executeScript: ({ files, func }: { files?: string[]; func?: unknown }) => {
+        // CV-646: los selectores remotos van en un executeScript con `func` antes de extract.js; no es una inyección de fichero.
+        if (func) return Promise.resolve([{ result: undefined }]);
         const file = files?.[0] ?? '';
         env.injected.push(file);
         if (file === 'extract.js') return Promise.resolve([{ result: EXTRACTED }]);
