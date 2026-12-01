@@ -32,10 +32,10 @@ beforeAll(async () => {
 
 describe('extract.js inyectado', () => {
   /** Ejecuta el script como lo hace executeScript: el resultado es el valor de la última expresión. */
-  function run(code: string, html: string, url: string, selection = ''): unknown {
+  function run(code: string, html: string, url: string, selection = '', extra: Record<string, unknown> = {}): unknown {
     const document = parseHtml(html, url);
     const location = new URL(url);
-    const sandbox = { document, location, getSelection: () => ({ toString: () => selection }) };
+    const sandbox = { document, location, getSelection: () => ({ toString: () => selection }), ...extra };
     return vm.runInContext(code, vm.createContext(sandbox));
   }
 
@@ -55,8 +55,20 @@ describe('extract.js inyectado', () => {
   });
 
   it('no envía nada a ningún sitio ni toca las APIs de la extensión', () => {
-    for (const forbidden of ['fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'chrome.', 'browser.', 'localStorage', 'eval(']) {
+    for (const forbidden of ['fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'chrome.', 'browser.', 'localStorage', 'eval(', 'new Function', 'Function(']) {
       expect(production.extract, forbidden).not.toContain(forbidden);
+    }
+  });
+
+  it('usa los selectores remotos de globalThis.__aplicaSelectors y los vuelve a validar (CV-646)', () => {
+    const html = fixture('lever').replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '').replace('posting-headline', 'posting-hl');
+    const url = 'https://jobs.lever.co/empresaficticia/1';
+    const remote = { version: 1, portals: { lever: { title: ['.posting-hl h2'], workday: ['x'] } } };
+    expect(run(production.extract, html, url)).toMatchObject({ title: '' });
+    expect(run(production.extract, html, url, '', { __aplicaSelectors: remote })).toMatchObject({ title: 'Desarrolladora backend' });
+    // Lo que llegue sin el formato del contrato se ignora: lectura con los empaquetados.
+    for (const bad of ['x', 3, { version: 2, portals: remote.portals }, { lever: { title: ['.posting-hl h2'] } }]) {
+      expect(run(production.extract, html, url, '', { __aplicaSelectors: bad })).toMatchObject({ title: '' });
     }
   });
 

@@ -134,7 +134,9 @@ function setup(overrides: Partial<Env> = {}): Env {
       },
     },
     scripting: {
-      executeScript: ({ files, args }: { files?: string[]; args?: [string, unknown] }) => {
+      executeScript: ({ files, args, func }: { files?: string[]; args?: [string, unknown]; func?: { name: string } }) => {
+        // CV-646: los selectores remotos de la extracción van antes de extract.js; no son una llamada de relleno.
+        if (func?.name === 'setRemoteSelectors') return Promise.resolve([{ result: undefined }]);
         // CV-508: el detector de la confirmación solo lee; aquí ninguna página es una confirmación.
         if (files?.[0] === 'detect.js') return Promise.resolve([{ result: null }]);
         if (files?.[0] === 'extract.js') return Promise.resolve([{ result: EXTRACTED }]);

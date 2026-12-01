@@ -77,7 +77,11 @@ function setup(overrides: Partial<Env> = {}): Env {
         return Promise.resolve();
       },
     },
-    scripting: { executeScript: () => env.extract().then((result) => [{ result }]) },
+    scripting: {
+      // CV-646: los selectores remotos van en un executeScript con `func` antes de extract.js; no cuenta como lectura.
+      executeScript: ({ func }: { func?: unknown }) =>
+        func ? Promise.resolve([{ result: undefined }]) : env.extract().then((result) => [{ result }]),
+    },
   });
   vi.stubGlobal(
     'fetch',

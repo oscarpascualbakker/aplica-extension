@@ -25,6 +25,7 @@ import { currentLocale, formatDate, isLocale, loadLocale, resetLocale, t } from 
 import { createLocaleStore } from '../locale-store';
 import { ICON_CLICKED } from '../messages';
 import { MAX_DESCRIPTION, MAX_FIELD, type ExtractedOffer, type WorkMode } from '../extract/types';
+import { createSelectorsSource } from '../selectors-source';
 import { createSession, type FailureReason } from '../session';
 import type { Session } from '../session';
 import { createTokenStore } from '../token-store';
@@ -33,6 +34,7 @@ import { devExportSection } from './dev-export';
 import { actions, button, el, linkButton } from './dom';
 import { fillSection } from './fill-section';
 import { reportExtraction } from '../extract/report';
+import { runExtract } from './extract-run';
 import { readPage, type ReadOutcome, type TabInfo } from './read-page';
 import { confirmSent, findSentCandidate, type Remembered, type SentCandidate } from './sent-run';
 
@@ -254,15 +256,17 @@ async function start(session: Session, notice: Notice): Promise<void> {
 
 // ---------- Lectura de la oferta (CV-504) ----------
 
+const selectorsSource = createSelectorsSource({ apiBase: __API_BASE__ });
+
 const readDeps = {
   async queryActiveTab() {
     const tabs = await extensionApi().tabs.query({ active: true, currentWindow: true });
     activeTab = tabs[0];
     return tabs[0];
   },
-  async runExtract(tabId: number) {
-    const [injected] = await extensionApi().scripting.executeScript({ target: { tabId }, files: ['extract.js'] });
-    return injected?.result;
+  // CV-646, D-282: los selectores remotos (caché de 6 horas, tope de 2 s) viajan antes de extract.js.
+  runExtract(tabId: number) {
+    return runExtract(tabId, { scripting: extensionApi().scripting, selectors: () => selectorsSource.get() });
   },
 };
 
