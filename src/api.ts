@@ -130,13 +130,16 @@ export type ProfileData = {
 /** `no_profile`: la cuenta aún no tiene perfil (409). */
 export type ProfileResult = { ok: true; data: ProfileData } | ({ ok: false } & (ApiError | { kind: 'no_profile' }));
 
-export type ExtractionReport = { portal: string; version: string; ok: boolean };
+/** Campos esenciales que pueden faltar en una lectura (CV-647, D-283). Solo nombres, nunca contenido. */
+export type ExtractionMissingField = 'title' | 'company' | 'description';
+
+export type ExtractionReport = { portal: string; version: string; ok: boolean; missing: ExtractionMissingField[] };
 
 export type ApiClient = {
   exchangeToken(request: TokenRequest): Promise<ApiResult<TokenResponse>>;
   getMe(token: string): Promise<ApiResult<MeResponse>>;
   revokeToken(token: string): Promise<ApiResult<null>>;
-  /** Lectura de un extractor (CV-539, D-253): solo portal, versión y si salió bien. Nada de la oferta. */
+  /** Lectura de un extractor (CV-539, D-253): portal, versión, si salió bien y los nombres de los campos que faltaron (CV-647, D-283). Nada de la oferta. */
   reportExtraction(token: string, report: ExtractionReport): Promise<ApiResult<null>>;
   /** ¿Ya está esta oferta en la cuenta? (CV-504) */
   matchOffer(token: string, query: { url: string; title: string; company: string }): Promise<ApiResult<MatchResponse>>;
@@ -440,8 +443,8 @@ export function createApiClient(apiBase: string, fetchImpl: typeof fetch = fetch
     },
 
     async reportExtraction(token, report) {
-      // Cuerpo cerrado a tres campos (D-253): nunca se cuela contenido de la oferta.
-      const json = { portal: report.portal, version: report.version, ok: report.ok };
+      // Cuerpo cerrado a cuatro campos (D-253, D-283): nunca se cuela contenido de la oferta.
+      const json = { portal: report.portal, version: report.version, ok: report.ok, missing: report.missing };
       const result = await request('/extraction-reports', { method: 'POST', token, json });
       if ('error' in result) return { ok: false, ...result.error };
       const { response } = result;

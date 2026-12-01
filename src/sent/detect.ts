@@ -1,7 +1,8 @@
-// Detección de la página de confirmación de un ATS (CV-508, D-220). Función pura sobre un Document para
-// probarla con fixtures; la carga en la página la hace inject.ts.
+// Detección de la página de confirmación de un ATS (CV-508, D-220) y de una oferta de LinkedIn ya enviada
+// con Easy Apply (CV-636). Función pura sobre un Document para probarla con fixtures; la carga en la página la
+// hace inject.ts.
 //
-// Solo en los siete ATS del autorrelleno (src/fill/ats.ts). Cada ATS tiene su regla: la URL de su página de
+// En los siete ATS del autorrelleno (src/fill/ats.ts) y en la ficha de una oferta de LinkedIn. Cada ATS tiene su regla: la URL de su página de
 // confirmación, un elemento propio de esa página o un titular que dice que la candidatura se ha enviado
 // ("Gracias por tu candidatura", "Application submitted"). Mientras la página siga teniendo el formulario
 // (un campo de email o de archivo), no es la confirmación: así la oferta y el formulario nunca dan positivo.
@@ -11,12 +12,18 @@
 // estructura conocida de sus páginas: son provisionales hasta capturar las reales (CV-556).
 
 import { atsFromDocument, atsFromUrl } from '../fill/ats';
-import type { AtsKey } from '../fill/types';
+import { ATS_KEYS, type AtsKey } from '../fill/types';
 import { MAX_FIELD } from '../extract/types';
+import { EXTRACTORS } from '../extract/portals';
+import { createResolver } from '../extract/selectors';
 import { clip, inlineText } from '../extract/text';
 
+/** Dónde se detecta el envío: los siete ATS y LinkedIn (Easy Apply, CV-636). */
+export const SENT_SITES = [...ATS_KEYS, 'linkedin'] as const;
+export type SentSite = (typeof SENT_SITES)[number];
+
 export type Confirmation = {
-  ats: AtsKey;
+  site: SentSite;
   /** El enlace de la oferta, sacado de la URL de la confirmación. */
   offerUrl: string;
   /** Puesto y empresa si la página los dice; si no, vacíos (la persona los puede escribir en el panel). */
@@ -135,7 +142,7 @@ function cutAt(path: string, pattern: RegExp): string {
  * esa pestaña (la oferta leída, guardada o encontrada, `Remembered`); si no, no se propone nada, porque con
  * la dirección del sitio todas las candidaturas se confundirían entre sí. Limitación conocida.
  */
-export const OFFER_NOT_IN_CONFIRMATION: readonly AtsKey[] = ['workday'];
+export const OFFER_NOT_IN_CONFIRMATION: readonly SentSite[] = ['workday'];
 
 export const CONFIRMATION_RULES: Record<AtsKey, Rule> = {
   // https://job-boards.greenhouse.io/<empresa>/jobs/<id>/confirmation
@@ -203,6 +210,7 @@ export function offerUrlFromConfirmation(ats: AtsKey, pageUrl: string): string {
  * aún tiene formulario; después la regla del ATS (ruta o elemento propio) o un titular de confirmación.
  */
 export function detectConfirmation(doc: Document, pageUrl: string): Confirmation | null {
+  if (linkedinJobId(pageUrl) !== null) return detectLinkedIn(doc, pageUrl);
   // Workable en el dominio propio de la empresa se reconoce por la estructura de la página (CV-543).
   const ats = atsFromUrl(pageUrl) ?? atsFromDocument(doc);
   if (!ats) return null;
@@ -218,8 +226,108 @@ export function detectConfirmation(doc: Document, pageUrl: string): Confirmation
 
   const names = rule.names(doc);
   return {
-    ats,
+    site: ats,
     offerUrl: offerUrlFromConfirmation(ats, pageUrl),
+    title: clip(inlineText(names.title), MAX_FIELD),
+    company: clip(inlineText(names.company), MAX_FIELD),
+  };
+}
+
+// ---------- LinkedIn Easy Apply (CV-636) ----------
+//
+// Easy Apply se envía en un modal encima de la ficha y la URL no cambia. Pero la ficha de la oferta ya dice el
+// envío cuando se carga o se vuelve a ella: así la detección no depende de ver el modal. Las clases de LinkedIn
+// están ofuscadas, así que se mira la sección "Application status" / "Estado de la solicitud" (en inglés y en
+// español, sacado de capturas reales de noviembre de 2026) y el estado de la oferta en los datos de la página,
+// que no depende del idioma. Cualquiera de las dos basta. No se usa la línea "Applied 3 minutes ago" de la
+// tarjeta: la misma frase sale en las tarjetas de otras ofertas (la lista de la búsqueda, las similares). Ese estado `Applied` también lo pone LinkedIn cuando la persona confirma que ha terminado
+// una candidatura fuera de LinkedIn: también es una candidatura enviada, y nada cambia sin su clic.
+
+/** El id de la oferta de LinkedIn: `/jobs/view/<id>/` o, en la búsqueda y las colecciones, `currentJobId`. */
+export function linkedinJobId(pageUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(pageUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const host = url.hostname.toLowerCase();
+  if (host !== 'linkedin.com' && !host.endsWith('.linkedin.com')) return null;
+  const view = /^\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/.exec(url.pathname);
+  if (view) return view[1] ?? null;
+  const current = url.searchParams.get('currentJobId');
+  if (current && /^\d+$/.test(current) && /^\/jobs\/(search|search-results|collections)(\/|$)/.test(url.pathname)) return current;
+  return null;
+}
+
+/** El sitio de una URL donde se busca el envío: uno de los siete ATS, una oferta de LinkedIn o ninguno. */
+export function sentSiteFromUrl(url: string | undefined | null): SentSite | null {
+  if (!url) return null;
+  return atsFromUrl(url) ?? (linkedinJobId(url) !== null ? 'linkedin' : null);
+}
+
+/** El título de la sección del estado de la candidatura en la ficha. */
+const LINKEDIN_STATUS_TITLES: readonly string[] = ['application status', 'estado de la solicitud'];
+/** Lo que dice esa sección cuando la candidatura está enviada. */
+const LINKEDIN_SUBMITTED: readonly string[] = ['application submitted', 'solicitud enviada'];
+/** La sección del estado es corta; un bloque largo ya es otra cosa (la descripción de la oferta). */
+const MAX_STATUS_BLOCK = 400;
+
+/** ¿La sección "Application status" dice "Application submitted"? */
+function linkedinStatusSays(doc: Document): boolean {
+  for (const heading of Array.from(doc.querySelectorAll('h2, h3'))) {
+    if (!LINKEDIN_STATUS_TITLES.includes(normalize(heading.textContent))) continue;
+    let block: Element | null = heading.parentElement;
+    for (let depth = 0; block && depth < 4; depth++, block = block.parentElement) {
+      const text = normalize(block.textContent);
+      if (text.length > MAX_STATUS_BLOCK) break;
+      if (LINKEDIN_SUBMITTED.some((phrase) => text.includes(phrase))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * ¿Los datos de la página dicen que esa oferta está enviada? Es el estado `jdpApplyState_<id>` = `Applied` de
+ * la lista de estados de la página (no el de una acción de un botón, que va dentro de `"state":{…}`). Con el id
+ * de la oferta: tras navegar dentro de LinkedIn, los datos pueden ser de la ficha anterior.
+ */
+function linkedinApplyState(doc: Document, jobId: string): boolean {
+  const key = `"id":"jdpApplyState_${jobId}"}`;
+  const state = new RegExp(
+    `(?:\\[|\\},)\\{"\\$type":"proto\\.sdui\\.State",[^{}]*"value":\\{"\\$case":"stringValue","stringValue":"Applied"\\},[^{}]*"key":\\{[^{}]*"key":\\{[^{}]*"value":\\{"\\$case":"id","id":"jdpApplyState_${jobId}"\\}`,
+  );
+  for (const script of Array.from(doc.querySelectorAll('script'))) {
+    const code = script.textContent;
+    if (code.includes(key) && state.test(code)) return true;
+  }
+  return false;
+}
+
+/**
+ * Puesto y empresa: los de la ficha (el extractor de LinkedIn) o, si no los dice, los del título de la página. Con los
+ * selectores empaquetados: detect.js se inyecta aparte y no recibe los remotos (CV-646, D-282).
+ */
+function linkedinNames(doc: Document): { title: string; company: string } {
+  const offer = EXTRACTORS.linkedin?.(doc, createResolver('linkedin')) ?? {};
+  if (offer.title && offer.company) return { title: offer.title, company: offer.company };
+  // "Puesto | Empresa | LinkedIn" en la ficha; en la búsqueda el título es otro y no vale.
+  const parts = inlineText(doc.title).split(' | ');
+  if (parts.length === 3 && parts[2] === 'LinkedIn') return { title: parts[0] ?? '', company: parts[1] ?? '' };
+  return { title: offer.title ?? '', company: offer.company ?? '' };
+}
+
+function detectLinkedIn(doc: Document, pageUrl: string): Confirmation | null {
+  const jobId = linkedinJobId(pageUrl);
+  if (jobId === null) return null;
+  // Aquí no se mira si hay formulario: LinkedIn tiene campos de archivo en otras partes de la página (los
+  // mensajes), y las dos señales solo existen con la candidatura ya enviada.
+  if (!linkedinStatusSays(doc) && !linkedinApplyState(doc, jobId)) return null;
+  const names = linkedinNames(doc);
+  return {
+    site: 'linkedin',
+    offerUrl: `https://www.linkedin.com/jobs/view/${jobId}/`,
     title: clip(inlineText(names.title), MAX_FIELD),
     company: clip(inlineText(names.company), MAX_FIELD),
   };

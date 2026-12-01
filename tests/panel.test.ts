@@ -77,10 +77,15 @@ function setup(overrides: Partial<Env> = {}): Env {
         return Promise.resolve();
       },
     },
+    // detect.js (el aviso de enviada, CV-636) también se inyecta en LinkedIn: aquí nunca es una oferta enviada.
     scripting: {
       // CV-646: los selectores remotos van en un executeScript con `func` antes de extract.js; no cuenta como lectura.
-      executeScript: ({ func }: { func?: unknown }) =>
-        func ? Promise.resolve([{ result: undefined }]) : env.extract().then((result) => [{ result }]),
+      executeScript: ({ files, func }: { files?: string[]; func?: unknown }) =>
+        func
+          ? Promise.resolve([{ result: undefined }])
+          : files?.[0] === 'detect.js'
+            ? Promise.resolve([{ result: null }])
+            : env.extract().then((result) => [{ result }]),
     },
   });
   vi.stubGlobal(

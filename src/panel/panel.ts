@@ -20,7 +20,7 @@ import {
 } from '../api';
 import type { ApiClient } from '../api';
 import { detectBrowser, extensionApi } from '../browser';
-import { atsFromUrl } from '../fill/ats';
+import { linkedinJobId, sentSiteFromUrl } from '../sent/detect';
 import { currentLocale, formatDate, isLocale, loadLocale, resetLocale, t } from '../i18n';
 import { createLocaleStore } from '../locale-store';
 import { ICON_CLICKED } from '../messages';
@@ -282,6 +282,13 @@ async function read(session: Session, again = false): Promise<void> {
   // CV-508: al pulsar el icono en la confirmación de un ATS (Workday la enseña sin cambiar de página), el
   // aviso de "enviada" va antes que leerla como oferta.
   const tab = activeTab;
+  // CV-636: en una oferta de LinkedIn ya enviada, la oferta recién leída es la que se propone (con su
+  // descripción). Solo en LinkedIn: en un ATS, la confirmación no es la oferta y se queda la recordada.
+  if (tab?.id !== undefined && tab.url && outcome.status === 'ok' && outcome.offer.description && linkedinJobId(tab.url) !== null) {
+    const known = remembered.get(tab.id);
+    const sameOffer = known !== undefined && linkedinJobId(known.pageUrl) === linkedinJobId(tab.url);
+    remembered.set(tab.id, { pageUrl: tab.url, offer: outcome.offer, application: sameOffer ? known.application : null });
+  }
   if (tab?.id !== undefined && tab.url && (await checkSent(session, tab.id, tab.url))) return;
   if (gen !== generation) return;
   // CV-539, D-253: una lectura, un envío; no bloquea el panel.
@@ -697,7 +704,8 @@ function showDuplicate(session: Session, application: ApplicationRef, notice: No
 //
 // Solo con el panel abierto. Al terminar de cargar una página de uno de los siete ATS en la pestaña activa
 // (o al pulsar el icono), el panel inyecta detect.js. Sin el permiso de host de ese ATS (CV-507) el navegador
-// ni siquiera da la URL de la pestaña, así que no se lee nada. Nada cambia sin el clic de la persona.
+// ni siquiera da la URL de la pestaña, así que no se lee nada. LinkedIn (CV-636) no tiene permiso de host: ahí
+// solo se mira al pulsar el icono en la oferta (activeTab). Nada cambia sin el clic de la persona.
 
 const sentDeps = {
   async detect(tabId: number) {
@@ -710,7 +718,7 @@ const sentKey = (tabId: number, url: string): string => `${String(tabId)} ${url}
 
 /** ¿Es la pestaña la confirmación de un ATS con una candidatura que marcar? Si lo es, enseña el aviso. */
 async function checkSent(session: Session, tabId: number, tabUrl: string): Promise<boolean> {
-  if (!account || !atsFromUrl(tabUrl) || dismissed.has(sentKey(tabId, tabUrl))) return false;
+  if (!account || !sentSiteFromUrl(tabUrl) || dismissed.has(sentKey(tabId, tabUrl))) return false;
   const gen = generation;
   const token = await tokens.get();
   if (!token) return false;
