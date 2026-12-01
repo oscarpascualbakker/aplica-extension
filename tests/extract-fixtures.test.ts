@@ -161,6 +161,42 @@ const CASES: Case[] = [
     dom: {},
   },
   {
+    // CV-645, interfaz de dic. 2026, en la búsqueda con la oferta abierta: el bloque "About the job"
+    // ya no lleva `componentkey="JobDetails_AboutTheJob_<id>"` sino uno aleatorio, y "Premium" y
+    // "About the company" tienen sus propias cajas desplegables. En la página real la caja va dentro
+    // de un <p>; aquí, en un <div>, porque el parser cierra el <p> al llegar a la <ul>.
+    file: 'linkedin-signed-in-search',
+    host: 'www.linkedin.com',
+    portal: 'linkedin',
+    jsonLd: false,
+    full: {
+      title: TITLE,
+      company: COMPANY,
+      location: 'Villanueva del Ejemplo, Provincia Ficticia, España',
+      workMode: 'hibrido',
+      salary: '45 K € al año - 52 K € al año',
+      description: ABOUT,
+    },
+    dom: {},
+  },
+  {
+    // CV-645, la oferta suelta (`/jobs/view/<id>`) de dic. 2026: sin la lista de la izquierda y con
+    // el carrusel "Usa la IA para ver cómo encajas" antes de la descripción.
+    file: 'linkedin-signed-in-view',
+    host: 'www.linkedin.com',
+    portal: 'linkedin',
+    jsonLd: false,
+    full: {
+      title: TITLE,
+      company: COMPANY,
+      location: 'Villanueva del Ejemplo, Provincia Ficticia, España',
+      workMode: 'remoto',
+      salary: '',
+      description: ABOUT,
+    },
+    dom: {},
+  },
+  {
     // CV-522: sin JSON-LD. Datos de la cabecera reconocidos por su forma; la descripción antes
     // que los requisitos y los conocimientos separados por comas.
     file: 'infojobs',
@@ -246,6 +282,15 @@ describe.each(CASES)('fixture $file', (c) => {
   });
 });
 
+describe('LinkedIn con sesión sin el bloque de la oferta (CV-645)', () => {
+  it('no toma como descripción las cajas de "About the company" ni las de Premium', () => {
+    const html = fixture('linkedin-signed-in-view').replace(/<div componentkey="f7c1a4e8[\s\S]*?<\/p><\/div><\/div><\/div><\/div>/, '');
+    expect(html).not.toContain('Acerca del empleo');
+    const offer = extractOffer(parseHtml(html, 'https://www.linkedin.com/'), 'www.linkedin.com', '');
+    expect(offer).toMatchObject({ title: '', company: '', description: '' });
+  });
+});
+
 describe('fixtures', () => {
   it('cada portal con extractor propio tiene su fixture', () => {
     const files = readdirSync('tests/fixtures')
@@ -256,7 +301,7 @@ describe('fixtures', () => {
   });
 
   it('solo llevan datos ficticios: nada de las páginas reales de las que se tomó la estructura', () => {
-    const real = /palantir|powens|anthropic|ottonova|elevator|infinitum|crit\b|servicenow|cloudflare|hugging|stripe|spotify|salesforce|helmeca|vistalid|anticuarios|bravo|sector alarm|axepta|docplanner|doctoralia|spendesk|vanderlande|biorce|papernest|aecom|envista|novartis|teltonika|vb[ -]?(global|group|travel)|vbtravelgroup|\boscar\b|pascual|bakker|alessia|\bforte\b/i;
+    const real = /palantir|powens|anthropic|ottonova|elevator|infinitum|crit\b|servicenow|cloudflare|hugging|stripe|spotify|salesforce|helmeca|vistalid|anticuarios|bravo|sector alarm|axepta|docplanner|doctoralia|spendesk|vanderlande|biorce|papernest|aecom|envista|novartis|teltonika|vb[ -]?(global|group|travel)|vbtravelgroup|\boscar\b|pascual|bakker|alessia|\bforte\b|sateliot|\bapple\b|insira|each::?labs/i;
     // Las fixtures de ofertas, las de formularios de candidatura (CV-507) y las de confirmación (CV-508). Las
     // de Workday, Workable, SmartRecruiters, Teamtailor y Personio salen de capturas reales (CV-543): ni
     // empresas ni personas de esas páginas.
