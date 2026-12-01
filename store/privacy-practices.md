@@ -24,13 +24,13 @@ When the user clicks the Aplica icon, activeTab grants temporary access to that 
 ### scripting
 
 ```text
-Used only with scripting.executeScript to run files packaged in the extension (extract.js, fill.js, detect.js) in the active tab: to read the job posting after the user clicks the icon, to fill in an application form when the user presses "Fill in this form", and to recognise the confirmation page after the user finishes a form. No remote code is ever loaded or executed, and there are no content scripts.
+Used only with scripting.executeScript to run files packaged in the extension (extract.js, fill.js, detect.js) in the active tab: to read the job posting after the user clicks the icon, to fill in an application form when the user presses "Fill in this form", to recognise the confirmation page after the user finishes a form, and, on LinkedIn, to see that a job the user clicks the icon on was already applied for with Easy Apply. Before extract.js, a function packaged in the extension passes it the public CSS selectors described under "Remote code" as plain data. No remote code is ever loaded or executed, and there are no content scripts.
 ```
 
 ### storage
 
 ```text
-Stores two values in storage.local: the access token that connects this browser to the user's Aplica account, and the language of the account (es or en) for the panel. No profile data, browsing data or form data is stored.
+Stores three values in storage.local: the access token that connects this browser to the user's Aplica account, the language of the account (es or en) for the panel, and a copy, refreshed every 6 hours, of the public CSS selectors the extension uses to read each job board (see "Remote code"), which holds nothing about the user. No profile data, browsing data or form data is stored.
 ```
 
 ### identity
@@ -59,7 +59,7 @@ permissions because the API answers with CORS and the extension never sends cook
 ## Remote code
 
 ```text
-No, I am not using remote code. All JavaScript is packaged in the extension. The extension only exchanges JSON data with the Aplica API.
+No, I am not using remote code. All JavaScript is packaged in the extension. The extension only exchanges JSON data with the Aplica API. That includes a public list of CSS selectors (GET https://aplica.cv/api/ext/v1/selectors, no token, nothing about the user sent) that the packaged job board readers try before their own, so that a change in a job board's page can be fixed without a new version. It is data only: strings passed to querySelector for fixed slots defined in the packaged code. It is never evaluated or interpreted, adds no logic, and an invalid selector is simply skipped.
 ```
 
 ## Data usage (Chrome Web Store checkboxes)
@@ -76,12 +76,12 @@ What the extension collects or handles, and why. Tick exactly these:
 | Location | No | Only the city the user wrote in their profile, covered under personally identifiable information. No IP or GPS location. |
 | Web history | Yes | The link of the job posting the user saves or checks, sent to Aplica to save the posting and to warn about duplicates. No other browsing history. |
 | User activity | No | No clicks, keystrokes or scrolling are monitored. |
-| Website content | Yes | The text of the job posting the user chooses to save (title, company, location, work mode, salary, description), and whether the page is an application confirmation page on the seven supported systems. |
+| Website content | Yes | The text of the job posting the user chooses to save (title, company, location, work mode, salary, description), and whether the page is an application confirmation page on the seven supported systems or, on LinkedIn, a job already applied for with Easy Apply. |
 
 Text for the "data usage" justification, if asked:
 
 ```text
-The extension only handles data to provide its single purpose. It reads the job posting on the tab where the user clicks the icon and sends it to the user's Aplica account when the user presses "Save to Aplica"; to warn about duplicates it sends the link, job title and company, which Aplica compares with the user's applications without storing them. It receives the user's own contact details from Aplica to fill in the form the user asks for, in the browser. It keeps only the access token and the account language in storage.local. There is no third-party analytics or code in the extension: usage is counted by the Aplica server with events that carry no account, email, IP address or identifier.
+The extension only handles data to provide its single purpose. It reads the job posting on the tab where the user clicks the icon and sends it to the user's Aplica account when the user presses "Save to Aplica"; to warn about duplicates it sends the link, job title and company, which Aplica compares with the user's applications without storing them. It receives the user's own contact details from Aplica to fill in the form the user asks for, in the browser. It keeps only the access token, the account language and a 6-hour copy of the public job board selectors (nothing about the user) in storage.local. There is no third-party analytics or code in the extension: usage is counted by the Aplica server with events that carry no account, email, IP address or identifier.
 ```
 
 ## Certifications
