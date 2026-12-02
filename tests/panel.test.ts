@@ -30,6 +30,11 @@ type Env = {
   tab: () => Promise<{ id?: number; url?: string }[]>;
   messageListeners: ((message: unknown) => void)[];
   offline: boolean;
+  /** CV-658: la inyección en todos los marcos (oferta embebida) y el permiso de host opcional. */
+  extractAll: () => Promise<unknown[]>;
+  granted: boolean;
+  grantOnRequest: boolean;
+  permissionRequests: string[][];
 };
 
 function setup(overrides: Partial<Env> = {}): Env {
@@ -46,6 +51,10 @@ function setup(overrides: Partial<Env> = {}): Env {
     tab: () => Promise.resolve([{ id: 1, url: 'https://jobs.lever.co/empresaficticia/1' }]),
     messageListeners: [],
     offline: false,
+    extractAll: () => Promise.resolve([]),
+    granted: false,
+    grantOnRequest: false,
+    permissionRequests: [],
     ...overrides,
   };
   vi.stubGlobal('__API_BASE__', API);
@@ -80,12 +89,22 @@ function setup(overrides: Partial<Env> = {}): Env {
     // detect.js (el aviso de enviada, CV-636) también se inyecta en LinkedIn: aquí nunca es una oferta enviada.
     scripting: {
       // CV-646: los selectores remotos van en un executeScript con `func` antes de extract.js; no cuenta como lectura.
-      executeScript: ({ files, func }: { files?: string[]; func?: unknown }) =>
+      executeScript: ({ files, func, target }: { files?: string[]; func?: unknown; target?: { allFrames?: boolean } }) =>
         func
           ? Promise.resolve([{ result: undefined }])
           : files?.[0] === 'detect.js'
             ? Promise.resolve([{ result: null }])
-            : env.extract().then((result) => [{ result }]),
+            : target?.allFrames
+              ? env.extractAll().then((results) => results.map((result) => ({ result })))
+              : env.extract().then((result) => [{ result }]),
+    },
+    permissions: {
+      contains: () => Promise.resolve(env.granted),
+      request: ({ origins }: { origins: string[] }) => {
+        env.permissionRequests.push(origins);
+        env.granted = env.grantOnRequest;
+        return Promise.resolve(env.grantOnRequest);
+      },
     },
   });
   vi.stubGlobal(
@@ -389,6 +408,64 @@ describe('panel: lectura de la página', () => {
     await until(() => heading() === 'Guardar oferta');
     expect((document.querySelector('#f-description') as HTMLTextAreaElement).value).toBe('Texto seleccionado');
     expect(body()).toContain('La descripción es el texto que tenías seleccionado en la página.');
+  });
+
+  describe('oferta de Ashby embebida en la web de la empresa (CV-658)', () => {
+    const COMPANY_PAGE = 'https://empleo.empresaficticia.example/ofertas?ashby_jid=00000000-0000-4000-8000-000000000001';
+    const TOP = { ...EXTRACTED, title: '', company: '', description: '', portal: 'other', embedded: 'ashby' };
+    const FRAME = { ...EXTRACTED, portal: 'ashby' };
+    const page = () => Promise.resolve([{ id: 1, url: COMPANY_PAGE }]);
+    const allow = (): HTMLButtonElement | undefined => buttonByText('Permitir y leer la oferta');
+
+    it('sin el permiso, lo explica y pide un clic; la nota dice el dominio y que solo se pide una vez', async () => {
+      const env = setup({ tab: page, extract: () => Promise.resolve(TOP) });
+      await openPanel();
+      await until(() => heading() === 'Permite leer esta oferta');
+      expect(body()).toContain('Esta empresa publica sus ofertas con un servicio externo, y necesitamos tu permiso para leerla.');
+      expect(body()).toContain('Tu navegador te pedirá acceso a jobs.ashbyhq.com. Solo lo pide una vez.');
+      expect(allow()).toBeDefined();
+      // Sin alternativa: ni seleccionar el texto (no llega desde el iframe) ni abrir otra pestaña.
+      expect(buttonByText('Usar el texto seleccionado')).toBeUndefined();
+      expect(env.permissionRequests).toEqual([]);
+    });
+
+    it('al permitir, lee la oferta del iframe y la guarda con la URL de la web de la empresa', async () => {
+      const env = setup({ tab: page, extract: () => Promise.resolve(TOP), extractAll: () => Promise.resolve([TOP, FRAME]), grantOnRequest: true });
+      await openPanel();
+      await until(() => allow());
+      allow()?.click();
+      await until(() => heading() === 'Guardar oferta');
+      expect(env.permissionRequests).toEqual([['*://jobs.ashbyhq.com/*']]);
+      expect(field('title').value).toBe('Desarrolladora backend');
+      expect(field('url').value).toBe(COMPANY_PAGE);
+      submit().click();
+      await until(() => postedOffer(env));
+      expect(postedOffer(env)).toMatchObject({ url: COMPANY_PAGE, portal: 'ashby' });
+    });
+
+    it('si lo rechaza, sigue en el aviso y dice que sin el permiso no se puede leer', async () => {
+      const env = setup({ tab: page, extract: () => Promise.resolve(TOP), grantOnRequest: false });
+      await openPanel();
+      await until(() => allow());
+      allow()?.click();
+      await until(() => body().includes('Sin ese permiso, Aplica no puede leer esta oferta.'));
+      expect(heading()).toBe('Permite leer esta oferta');
+      expect(env.permissionRequests).toHaveLength(1);
+    });
+
+    it('con el permiso ya concedido, lee el iframe sin preguntar', async () => {
+      const env = setup({ tab: page, extract: () => Promise.resolve(TOP), extractAll: () => Promise.resolve([TOP, FRAME]), granted: true });
+      await openPanel();
+      await until(() => heading() === 'Guardar oferta');
+      expect(env.permissionRequests).toEqual([]);
+      expect(body()).not.toContain('Permitir y leer la oferta');
+    });
+
+    it('con el permiso pero sin la oferta en el iframe (la lista de ofertas), pide seleccionar el texto', async () => {
+      setup({ tab: page, extract: () => Promise.resolve(TOP), extractAll: () => Promise.resolve([TOP]), granted: true });
+      await openPanel();
+      await until(() => body().includes('Selecciona su texto con el ratón y pulsa «Usar el texto seleccionado».'));
+    });
   });
 
   it('avisa si la descripción se ha recortado', async () => {

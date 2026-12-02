@@ -24,18 +24,19 @@ import { linkedinJobId, sentSiteFromUrl } from '../sent/detect';
 import { currentLocale, formatDate, isLocale, loadLocale, resetLocale, t } from '../i18n';
 import { createLocaleStore } from '../locale-store';
 import { ICON_CLICKED } from '../messages';
-import { MAX_DESCRIPTION, MAX_FIELD, type ExtractedOffer, type WorkMode } from '../extract/types';
+import { MAX_DESCRIPTION, MAX_FIELD, type EmbeddedBoard, type ExtractedOffer, type WorkMode } from '../extract/types';
 import { createSelectorsSource } from '../selectors-source';
 import { createSession, type FailureReason } from '../session';
 import type { Session } from '../session';
 import { createTokenStore } from '../token-store';
 import { closePanel } from './close';
 import { devExportSection } from './dev-export';
+import { embedPermission } from './embed-permission';
 import { actions, button, el, linkButton } from './dom';
 import { fillSection } from './fill-section';
 import { reportExtraction } from '../extract/report';
-import { runExtract } from './extract-run';
-import { readPage, type ReadOutcome, type TabInfo } from './read-page';
+import { runExtract, runExtractAllFrames } from './extract-run';
+import { readEmbedded, readPage, type ReadOutcome, type TabInfo } from './read-page';
 import { confirmSent, findSentCandidate, type Remembered, type SentCandidate } from './sent-run';
 
 const root = document.getElementById('app') as HTMLElement;
@@ -268,6 +269,10 @@ const readDeps = {
   runExtract(tabId: number) {
     return runExtract(tabId, { scripting: extensionApi().scripting, selectors: () => selectorsSource.get() });
   },
+  // CV-658: la oferta embebida de un gestor, en su iframe (con su permiso de host opcional).
+  runExtractAllFrames(tabId: number) {
+    return runExtractAllFrames(tabId, { scripting: extensionApi().scripting, selectors: () => selectorsSource.get() });
+  },
 };
 
 async function read(session: Session, again = false): Promise<void> {
@@ -337,23 +342,90 @@ function readAgain(session: Session): HTMLElement {
   return wrapper;
 }
 
+/** Ni datos estructurados ni extractor del portal: el texto seleccionado (CV-504). */
+function showSelection(session: Session, url: string): void {
+  view = 'error';
+  rereadNotice = false;
+  const useSelection = button(t('readSelectionButton'), () => {
+    void readIfAccess(session, false, () => {
+      showNoAccess(session);
+    });
+  });
+  render([heading('selectionTitle', t('needsSelection')), actions(useSelection), fillBlock(session, url, () => null), accountFooter(session)]);
+}
+
+/**
+ * La oferta está en el iframe de un gestor embebido (CV-658). Con el permiso de su dominio ya
+ * concedido, se lee sin preguntar; si no, el panel lo pide con un botón. Sin alternativa: la selección
+ * de texto dentro del iframe tampoco llega sin ese permiso (decisión del titular).
+ */
+async function showEmbedded(session: Session, board: EmbeddedBoard, url: string): Promise<void> {
+  const gen = generation;
+  const granted = await embedPermission.granted(board);
+  if (gen !== generation) return;
+  if (granted) {
+    void readEmbeddedOffer(session, board, url);
+    return;
+  }
+  showEmbedPrompt(session, board, url, null);
+}
+
+function showEmbedPrompt(session: Session, board: EmbeddedBoard, url: string, notice: Notice): void {
+  view = 'error';
+  rereadNotice = false;
+  const allow = button(t('embedAllowButton'), () => {
+    // Dentro del clic, sin esperar antes a nada: el navegador solo enseña su ventana de permiso con un
+    // gesto de la persona.
+    void embedPermission.request(board).then((ok) => {
+        if (ok) {
+          void readEmbeddedOffer(session, board, url);
+          return;
+        }
+        showEmbedPrompt(session, board, url, { key: 'embedDenied', alert: true });
+      });
+  });
+  render([
+    heading('embedTitle', t('embedNeedsPermission')),
+    actions(allow),
+    el('p', t('embedPermissionNote'), 'hint'),
+    ...noticeNode(notice),
+    fillBlock(session, url, () => null),
+    accountFooter(session),
+  ]);
+}
+
+/** Lee la oferta del iframe del gestor, ya con su permiso (CV-658). */
+async function readEmbeddedOffer(session: Session, board: EmbeddedBoard, url: string): Promise<void> {
+  const gen = ++generation;
+  view = 'reading';
+  similar = null;
+  render([el('h1', t('readingPage')), accountFooter(session)]);
+  announce(t('readingPage'));
+  const outcome = await readEmbedded(readDeps, board);
+  if (gen !== generation) return;
+  if (outcome.status === 'ok') {
+    const tab = activeTab;
+    if (tab?.id !== undefined) remembered.set(tab.id, { pageUrl: tab.url ?? outcome.offer.url, offer: outcome.offer, application: null });
+    draft = outcome.offer;
+    showPreview(session, { checkMatch: true });
+    return;
+  }
+  // El iframe aún no ha cargado o enseña la lista de ofertas: con el permiso, la selección sí llega.
+  if (outcome.status === 'failed') {
+    showSelection(session, url);
+    return;
+  }
+  showReadOutcome(session, outcome);
+}
+
 function showReadOutcome(session: Session, outcome: ReadOutcome): void {
   if (outcome.status === 'ok') {
     if (!outcome.offer.description) {
-      // Ni datos estructurados ni extractor del portal: el texto seleccionado (CV-504).
-      view = 'error';
-      rereadNotice = false;
-      const useSelection = button(t('readSelectionButton'), () => {
-        void readIfAccess(session, false, () => {
-          showNoAccess(session);
-        });
-      });
-      render([
-        heading('selectionTitle', t('needsSelection')),
-        actions(useSelection),
-        fillBlock(session, outcome.offer.url, () => null),
-        accountFooter(session),
-      ]);
+      if (outcome.offer.embedded) {
+        void showEmbedded(session, outcome.offer.embedded, outcome.offer.url);
+        return;
+      }
+      showSelection(session, outcome.offer.url);
       return;
     }
     draft = outcome.offer;

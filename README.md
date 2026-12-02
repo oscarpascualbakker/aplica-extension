@@ -43,10 +43,11 @@ Supported browsers: Chrome, Edge and Firefox, from a single Manifest V3 code bas
 | `storage` | Keeps the connection token, the account language and the 6-hour copy of the public extractor selectors in `storage.local`. |
 | `identity` | Opens the Aplica sign-in and approval page (`identity.launchWebAuthFlow`) to pair the browser. |
 | `sidePanel` (Chrome and Edge) | Shows the Aplica panel when you click the icon. Firefox uses `sidebar_action`, which needs no permission. |
-| Optional host access (`optional_host_permissions` in Chrome and Edge, `optional_permissions` in Firefox) | Only the form domains of the seven ATS the autofill supports (list below). Asked with `permissions.request` when you press "Fill in this form" in the panel, never on install. Without it only copying your details remains. |
+| Optional host access (`optional_host_permissions` in Chrome and Edge, `optional_permissions` in Firefox) | Only the form domains of the seven ATS the autofill supports (list below), and `*://jobs.ashbyhq.com/*` to read an Ashby offer embedded in a company's website (see "Saving an offer"). Asked with `permissions.request` when you press "Fill in this form" or "Allow and read the job posting" in the panel, never on install. Without it only copying your details remains, and the embedded Ashby offer cannot be read. |
 
 There is no `externally_connectable`, no mandatory `host_permissions` and no content scripts.
-Reading an offer never asks for host permission: if the page cannot be read (you moved to
+Reading an offer never asks for host permission, except for an Ashby offer embedded in a
+company's website (see "Saving an offer"). If the page cannot be read (you moved to
 another offer in the same tab, or opened the panel another way) the panel says so in its own
 screen: press the Aplica icon in the toolbar (also with the panel open), shows the icon and
 explains why (the browser only grants access to a page after you press the icon on it, and
@@ -57,8 +58,11 @@ so. "Export page" (development build only) does the same check. API calls to Apl
 with `Access-Control-Allow-Origin: *` and the extension never sends cookies
 (`credentials: 'omit'`).
 
-Optional host access is limited to these patterns (the same list is in `scripts/manifest.mjs`
-and `src/fill/ats.ts`, and a test checks they match). Outside them there is no autofill:
+Optional host access for the autofill is limited to these patterns (the same list is in
+`scripts/manifest.mjs` and `src/fill/ats.ts`, and a test checks they match). Outside them there
+is no autofill. The only other optional pattern is `*://jobs.ashbyhq.com/*`, for reading
+(`READ_HOST_PATTERNS` in `scripts/manifest.mjs` and `EMBED_ORIGINS` in `src/extract/embeds.ts`,
+also checked by a test):
 
 | ATS | Patterns |
 | --- | --- |
@@ -113,7 +117,8 @@ When the panel opens (and each time you press the icon again) it reads the activ
    Personio and Factorial. Their selectors come from real pages, and the fixtures in
    `tests/fixtures` keep that structure with invented content. Glassdoor's single offer
    (`/job-listing/`) is read from its JSON-LD; the extractor covers the search list.
-   Workday and Workable are recognised (`portal` key) but rely on JSON-LD and on the selection.
+   Workday, Workable and Ashby (`jobs.ashbyhq.com`) are recognised (`portal` key) but rely on
+   JSON-LD and on the selection; Ashby's job page always carries a complete `JobPosting`.
    Workable pages on the company's own domain (`/_/j/<code>/`) are recognised by the structure
    of the page (`data-ui="careers-page-content"`), since the host does not say it is Workable.
    Each selector of an extractor sits in a named slot (`title`, `description`...; the list is
@@ -127,6 +132,21 @@ When the panel opens (and each time you press the icon again) it reads the activ
    extension's isolated world, and `extract.js` validates them again.
 3. **Selection**: if there is still no description, the text you selected on the page. If
    there is none, the panel asks you to select the offer text and press the button again.
+
+**Ashby embedded in a company's website.** Many companies show their Ashby offers on their own
+site: the page only has an empty `<div id="ashby_embed">` (and usually `?ashby_jid=<id>` in the
+URL), and Ashby's script loads the offer in an iframe from `jobs.ashbyhq.com`
+(`/<company>/<id>?embed=js`). With `activeTab` the extension can only read the top page, so the
+offer is not there. When the top page shows the embed (`src/extract/embeds.ts`) and has no
+description, the panel checks the optional host access for `*://jobs.ashbyhq.com/*`. Without it,
+it explains that the company publishes its offers through an external service and offers one
+button, "Allow and read the job posting", which calls `permissions.request` inside the click
+(the browser then shows its own prompt, once per browser). There is no alternative: text selected
+inside the iframe does not reach the extension without that access either. With it, `extract.js`
+is injected in every frame it can reach (`allFrames`: the top page through `activeTab` and the
+Ashby iframe through that access), and the panel keeps the Ashby frame's result, read from its
+JSON-LD. The saved link is the tab URL (the company's page with `ashby_jid`). Ashby's own page
+(`jobs.ashbyhq.com/<company>/<id>`) needs no permission: it is read like any other page.
 
 The work mode (`presencial`, `hibrido`, `remoto`) is only taken from structured data or clear
 portal labels, never guessed from free text. The description is cut at 30000 characters
@@ -477,7 +497,9 @@ la oferta de esa pestaña con un fichero propio de la extensión), `storage` (gu
 el idioma), `identity` (abrir la página de aprobación de Aplica) y `sidePanel` (mostrar el
 panel en Chrome y Edge). Sin permisos de sitios web al instalar: solo al pulsar «Rellenar este
 formulario» el navegador te pide, de forma opcional, acceso al dominio del ATS en el que estás
-(`optional_host_permissions`), y puedes retirarlo cuando quieras.
+(`optional_host_permissions`), y puedes retirarlo cuando quieras. Lo mismo con
+`jobs.ashbyhq.com`, solo si pulsas «Permitir y leer la oferta» en una oferta de Ashby
+embebida en la web de una empresa.
 
 Emparejamiento: PKCE con `state`, aprobación en la web de Aplica y canje del código por un
 token. Puedes desconectar desde el panel o desde la web. Para desarrollar, todo va en Docker

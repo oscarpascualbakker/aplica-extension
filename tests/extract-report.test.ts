@@ -63,7 +63,7 @@ describe('missingFields (CV-647, D-283)', () => {
 });
 
 function fakeOffer(portal: ExtractedOffer['portal']): ExtractedOffer {
-  return { title: 'a', company: 'b', location: '', workMode: null, salary: '', description: 'd', portal, descriptionFromSelection: false, descriptionTruncated: false };
+  return { title: 'a', company: 'b', location: '', workMode: null, salary: '', description: 'd', portal, descriptionFromSelection: false, descriptionTruncated: false, embedded: null };
 }
 
 describe('reportExtraction', () => {

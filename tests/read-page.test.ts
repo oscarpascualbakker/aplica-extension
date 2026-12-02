@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseExtracted, readPage, type ReadDeps } from '../src/panel/read-page';
+import { parseExtracted, readEmbedded, readPage, type EmbeddedReadDeps, type ReadDeps } from '../src/panel/read-page';
 
 const EXTRACTED = {
   title: 'Desarrolladora backend',
@@ -11,6 +11,7 @@ const EXTRACTED = {
   portal: 'lever',
   descriptionFromSelection: false,
   descriptionTruncated: false,
+  embedded: null,
 };
 
 function deps(overrides: Partial<ReadDeps> = {}): ReadDeps {
@@ -72,5 +73,44 @@ describe('readPage', () => {
 describe('parseExtracted', () => {
   it('portal desconocido pasa a other y modalidad inválida a null', () => {
     expect(parseExtracted({ ...EXTRACTED, portal: 'raro', workMode: 'a ratos' })).toMatchObject({ portal: 'other', workMode: null });
+  });
+
+  it('el embed (CV-658): ashby se acepta; ausente o desconocido es null, sin tumbar la lectura', () => {
+    expect(parseExtracted({ ...EXTRACTED, embedded: 'ashby' })).toMatchObject({ embedded: 'ashby' });
+    expect(parseExtracted({ ...EXTRACTED, embedded: 'otro' })).toMatchObject({ embedded: null });
+    const withoutEmbedded: Record<string, unknown> = { ...EXTRACTED };
+    delete withoutEmbedded.embedded;
+    expect(parseExtracted(withoutEmbedded)).toMatchObject({ embedded: null, title: EXTRACTED.title });
+  });
+});
+
+describe('readEmbedded (CV-658)', () => {
+  const COMPANY_PAGE = 'https://empleo.empresaficticia.example/ofertas?ashby_jid=00000000-0000-4000-8000-000000000001';
+  const TOP = { ...EXTRACTED, description: '', portal: 'other', embedded: 'ashby' };
+  const FRAME = { ...EXTRACTED, portal: 'ashby' };
+
+  function embeddedDeps(overrides: Partial<EmbeddedReadDeps> = {}): EmbeddedReadDeps {
+    return {
+      queryActiveTab: () => Promise.resolve({ id: 9, url: COMPANY_PAGE }),
+      runExtractAllFrames: vi.fn(() => Promise.resolve([TOP, FRAME])),
+      ...overrides,
+    };
+  }
+
+  it('se queda con el marco del gestor, con la URL de la pestaña y sin marca de embed', async () => {
+    const d = embeddedDeps();
+    expect(await readEmbedded(d, 'ashby')).toEqual({ status: 'ok', offer: { ...FRAME, embedded: null, url: COMPANY_PAGE } });
+    expect(d.runExtractAllFrames).toHaveBeenCalledWith(9);
+  });
+
+  it('sin el marco del gestor con descripción (no ha cargado, o es la lista de ofertas): failed', async () => {
+    expect(await readEmbedded(embeddedDeps({ runExtractAllFrames: () => Promise.resolve([TOP]) }), 'ashby')).toEqual({ status: 'failed' });
+    const emptyFrame = { ...FRAME, description: '' };
+    expect(await readEmbedded(embeddedDeps({ runExtractAllFrames: () => Promise.resolve([TOP, emptyFrame]) }), 'ashby')).toEqual({ status: 'failed' });
+  });
+
+  it('si la inyección falla: failed; sin acceso a la pestaña: no_access', async () => {
+    expect(await readEmbedded(embeddedDeps({ runExtractAllFrames: () => Promise.reject(new Error('x')) }), 'ashby')).toEqual({ status: 'failed' });
+    expect(await readEmbedded(embeddedDeps({ queryActiveTab: () => Promise.resolve({ id: 9 }) }), 'ashby')).toEqual({ status: 'no_access' });
   });
 });

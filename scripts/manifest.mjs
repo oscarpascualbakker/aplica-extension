@@ -6,6 +6,9 @@
 // CV-507: el autorrelleno de formularios pide, solo cuando la persona lo activa en el panel
 // (permissions.request), permiso de host para los dominios de siete ATS. Nunca al instalar. Son
 // opcionales: sin ellos solo queda copiar los datos desde el panel.
+//
+// CV-658: también es opcional el dominio del iframe de los gestores que la web de la empresa lleva
+// embebidos (Ashby). Se pide con un clic en el panel cuando la oferta está en ese iframe.
 
 export const TARGETS = ['chrome', 'edge', 'firefox'];
 
@@ -30,6 +33,13 @@ export const ATS_HOST_PATTERNS = [
   '*://*.jobs.personio.de/*',
   '*://*.jobs.personio.com/*',
 ];
+
+// Dominios del iframe de los gestores embebidos, para leer la oferta (CV-658). Los mismos que
+// EMBED_ORIGINS de src/extract/embeds.ts: un test comprueba que no se desvían.
+export const READ_HOST_PATTERNS = ['*://jobs.ashbyhq.com/*'];
+
+/** Todos los permisos de host opcionales: los del autorrelleno y los de lectura. */
+export const OPTIONAL_HOST_PATTERNS = [...ATS_HOST_PATTERNS, ...READ_HOST_PATTERNS];
 
 const ICONS = {
   16: 'icons/icon-16.png',
@@ -84,7 +94,7 @@ export function buildManifest(target, { version, dev = false }) {
       },
       permissions: ['activeTab', 'scripting', 'storage', 'identity'],
       // Firefox MV3 admite los permisos de host opcionales en `optional_permissions` (CV-507).
-      optional_permissions: ATS_HOST_PATTERNS,
+      optional_permissions: OPTIONAL_HOST_PATTERNS,
       browser_specific_settings: {
         gecko: {
           id: 'extension@aplica.cv',
@@ -105,6 +115,6 @@ export function buildManifest(target, { version, dev = false }) {
     background: { service_worker: 'background.js', type: 'module' },
     side_panel: { default_path: 'panel.html' },
     permissions: ['activeTab', 'scripting', 'storage', 'sidePanel', 'identity'],
-    optional_host_permissions: ATS_HOST_PATTERNS,
+    optional_host_permissions: OPTIONAL_HOST_PATTERNS,
   };
 }

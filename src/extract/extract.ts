@@ -4,6 +4,7 @@
 // selectores remotos ya validados (CV-646, D-282): se prueban antes que los empaquetados.
 
 import { atsFromDocument } from '../fill/ats';
+import { embeddedBoard } from './embeds';
 import { parseJsonLd } from './jsonld';
 import { EXTRACTORS, portalFromHost } from './portals';
 import { createResolver, hasExtractor, type RemoteSelectors } from './selectors';
@@ -53,5 +54,7 @@ export function extractOffer(doc: Document, hostname: string, selection: string,
     portal,
     descriptionFromSelection,
     descriptionTruncated,
+    // CV-658: en la página del propio gestor no hay embed que buscar.
+    embedded: portal === 'ashby' ? null : embeddedBoard(doc),
   };
 }
