@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ATS_HOST_PATTERNS, buildManifest, DEV_PUBLIC_KEY, TARGETS } from '../scripts/manifest.mjs';
+import { EMBED_ORIGINS } from '../src/extract/embeds';
+import { ATS_HOST_PATTERNS, buildManifest, DEV_PUBLIC_KEY, OPTIONAL_HOST_PATTERNS, READ_HOST_PATTERNS, TARGETS } from '../scripts/manifest.mjs';
 
 const FORBIDDEN = ['host_permissions', 'content_scripts', 'externally_connectable'];
 
@@ -11,13 +12,13 @@ describe.each(TARGETS)('manifest %s', (target) => {
       for (const key of FORBIDDEN) expect(manifest).not.toHaveProperty(key);
       // La página solo se lee con activeTab + scripting, tras pulsar el icono (CV-504).
       expect(manifest.permissions).toEqual(expect.arrayContaining(['activeTab', 'scripting']));
-      // Los únicos patrones de sitios son los permisos opcionales de los ATS (CV-507): nada
-      // obligatorio, nada de <all_urls> y nada en la parte que se concede al instalar.
+      // Los únicos patrones de sitios son los permisos opcionales de los ATS (CV-507) y de los gestores
+      // embebidos (CV-658): nada obligatorio, nada de <all_urls> y nada en la parte que se concede al instalar.
       const { optional_host_permissions: chromeOptional, optional_permissions: firefoxOptional, ...rest } = manifest;
-      expect(target === 'firefox' ? firefoxOptional : chromeOptional).toEqual(ATS_HOST_PATTERNS);
+      expect(target === 'firefox' ? firefoxOptional : chromeOptional).toEqual(OPTIONAL_HOST_PATTERNS);
       expect(target === 'firefox' ? chromeOptional : firefoxOptional).toBeUndefined();
       expect(JSON.stringify(rest)).not.toMatch(/<all_urls>|https?:\/\/\*|\*:\/\//);
-      expect(ATS_HOST_PATTERNS.join(' ')).not.toContain('<all_urls>');
+      expect(OPTIONAL_HOST_PATTERNS.join(' ')).not.toContain('<all_urls>');
       expect(manifest.manifest_version).toBe(3);
       expect(manifest.version).toBe('0.1.0');
       expect(manifest.default_locale).toBe('en');
@@ -145,18 +146,25 @@ describe('permisos de host opcionales (CV-507)', () => {
     for (const pattern of ATS_HOST_PATTERNS) expect(pattern).toMatch(allowed);
   });
 
-  it('se piden al activar el autorrelleno, nunca al instalar: no hay permisos de host obligatorios', () => {
+  it('los de lectura son solo el iframe de Ashby y coinciden con los del código (CV-658)', () => {
+    expect(READ_HOST_PATTERNS).toEqual(['*://jobs.ashbyhq.com/*']);
+    expect([...READ_HOST_PATTERNS].sort()).toEqual(Object.values(EMBED_ORIGINS).flat().sort());
+    expect(OPTIONAL_HOST_PATTERNS).toEqual([...ATS_HOST_PATTERNS, ...READ_HOST_PATTERNS]);
+  });
+
+  it('se piden con un clic en el panel, nunca al instalar: no hay permisos de host obligatorios', () => {
     for (const target of TARGETS) {
       const manifest = buildManifest(target, { version: '0.1.0' });
       expect(manifest).not.toHaveProperty('host_permissions');
       expect(manifest).not.toHaveProperty('content_scripts');
       expect((manifest.permissions as string[]).some((p) => p.includes('://') || p === '<all_urls>')).toBe(false);
     }
-    // permissions.request solo se llama desde el rellenado, tras el clic de la persona.
+    // permissions.request solo se llama desde el rellenado y desde la lectura del embed, tras el clic de la persona.
     const requests = ['src/panel/panel.ts', 'src/panel/fill-section.ts', 'src/panel/fill-run.ts', 'src/background.ts'].filter((file) =>
       readFileSync(file, 'utf8').includes('permissions.request'),
     );
     expect(requests).toEqual([]);
     expect(readFileSync('src/panel/fill-page.ts', 'utf8')).toContain('permissions.request({ origins })');
+    expect(readFileSync('src/panel/embed-permission.ts', 'utf8')).toContain('permissions.request({ origins })');
   });
 });

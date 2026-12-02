@@ -33,6 +33,7 @@ export function portalFromHost(hostname: string): PortalKey {
   if (is('workable.com')) return 'workable';
   if (is('teamtailor.com')) return 'teamtailor';
   if (is('personio.de') || is('personio.com')) return 'personio';
+  if (is('jobs.ashbyhq.com')) return 'ashby';
   if (is('factorialhr.com') || is('factorialhr.es') || /(^|\.)factorial\.(com|co)$/.test(host)) return 'factorial';
   return 'other';
 }

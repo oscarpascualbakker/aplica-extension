@@ -1,6 +1,6 @@
 // Inyección de extract.js con los selectores remotos (CV-646, D-282).
 import { describe, expect, it, vi } from 'vitest';
-import { runExtract, setRemoteSelectors, type ExtractScripting } from '../src/panel/extract-run';
+import { runExtract, runExtractAllFrames, setRemoteSelectors, type ExtractScripting } from '../src/panel/extract-run';
 
 const SELECTORS = { lever: { title: ['.t'] } };
 
@@ -32,6 +32,16 @@ describe('runExtract', () => {
   it('si falla el de extract.js, el error sube (no_access en readPage)', async () => {
     const executeScript = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Cannot access'));
     await expect(runExtract(1, { scripting: { executeScript }, selectors: () => Promise.resolve({}) })).rejects.toThrow('Cannot access');
+  });
+
+  it('runExtractAllFrames (CV-658): las dos inyecciones en todos los marcos, un resultado por marco', async () => {
+    const executeScript = vi.fn((injection: { files?: string[] }) =>
+      Promise.resolve(injection.files ? [{ result: { portal: 'other' } }, { result: { portal: 'ashby' } }] : [{ result: undefined }]),
+    );
+    const results = await runExtractAllFrames(7, { scripting: { executeScript }, selectors: () => Promise.resolve(SELECTORS) });
+    expect(results).toEqual([{ portal: 'other' }, { portal: 'ashby' }]);
+    expect(executeScript.mock.calls[0]?.[0]).toEqual({ target: { tabId: 7, allFrames: true }, func: setRemoteSelectors, args: [SELECTORS] });
+    expect(executeScript.mock.calls[1]?.[0]).toEqual({ target: { tabId: 7, allFrames: true }, files: ['extract.js'] });
   });
 
   it('setRemoteSelectors solo asigna el global', () => {

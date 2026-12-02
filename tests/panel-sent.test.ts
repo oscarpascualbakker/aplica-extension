@@ -322,7 +322,7 @@ describe('findSentCandidate: Workday no dice la oferta en su confirmación (CV-5
   const SITE = 'https://empresaficticia.wd3.myworkdayjobs.com/en-US/empresaficticia';
   const TAB = `${SITE}/jobTasks/completed/application`;
   const WORKDAY = { site: 'workday', offerUrl: SITE, title: '', company: '' };
-  const OFFER: NonNullable<Remembered['offer']> = { ...EXTRACTED, workMode: 'hibrido', portal: 'workday', url: `${SITE}/job/Madrid/Desarrolladora-backend_R-1` };
+  const OFFER: NonNullable<Remembered['offer']> = { ...EXTRACTED, embedded: null, workMode: 'hibrido', portal: 'workday', url: `${SITE}/job/Madrid/Desarrolladora-backend_R-1` };
   const deps = { detect: () => Promise.resolve(WORKDAY) };
   const matchOffer = vi.fn((): Promise<unknown> => Promise.resolve({ ok: true, data: null }));
   const client = { matchOffer } as unknown as ApiClient;
