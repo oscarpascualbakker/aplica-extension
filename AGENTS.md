@@ -1,14 +1,20 @@
 # Aplica, extensión del navegador
 
 Extensión gratuita y de código abierto (GPL-3.0) de Aplica (`aplica.cv`) para Chrome, Edge y
-Firefox. Qué hace, sus permisos y cómo se desarrolla están en el `README.md`. Las decisiones
+Firefox. Qué hace y sus permisos están en el `README.md`; cómo se desarrolla, se publica y
+se crean las fixtures, en `CONTRIBUTING.md`. Las decisiones
 (`D-nn`) viven en la especificación del repositorio de la web (`docs/especificaciones-web.md`);
 cítalas en los commits y en los comentarios del código.
 
 ## Entorno de desarrollo
 
 Todo se ejecuta en Docker, en el servicio `node` de `docker-compose.yml`. En el equipo no hay
-Node y no se instala. Los comandos están en el `README.md` ("Development (Docker only)").
+Node y no se instala. Los comandos están en `CONTRIBUTING.md` ("Development (Docker only)").
+
+## El README es público
+
+El repositorio es público. El `README.md` dice qué hace la extensión y qué permisos pide y por qué. No describe la API de Aplica (rutas, códigos de respuesta, scopes) ni la
+implementación, ni lleva claves de tickets. Lo que la tienda revisa está en `store/`.
 
 ## Datos
 

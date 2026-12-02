@@ -2,7 +2,7 @@
 
 Texts for the "Privacy practices" tab of the Chrome Web Store and for the certification notes of
 Microsoft Edge Add-ons (CV-509). They must say the same as the "Browser extension" section of the
-Aplica privacy policy (https://aplica.cv/en/legal/privacy) and as the README. If the manifest
+Aplica privacy policy (https://aplica.cv/en/legal/privacy), and the README must not contradict them. If the manifest
 changes (`scripts/manifest.mjs`), update this file in the same pull request.
 
 The stores do not render Markdown: paste the text inside each block as it is.
