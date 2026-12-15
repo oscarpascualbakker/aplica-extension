@@ -1,20 +1,48 @@
 <!doctype html>
-<!-- Fixture de confirmación (CV-508). Estructura de Greenhouse: tras enviar, la ruta pasa a
-     /<empresa>/jobs/<id>/confirmation y el título de la página sigue siendo el de la candidatura.
-     Contenido inventado; provisional hasta capturar la página real. -->
-<html lang="en">
+<!-- Fixture de confirmación (CV-508). Estructura de la página real de Greenhouse (job-boards), capturada en
+     diciembre de 2026 (CV-556): tras enviar, la ruta pasa a /<empresa>/jobs/<id>/confirmation. El título de la
+     página lo pone Greenhouse en el idioma del navegador ("Thank you for applying", "Gracias por presentar su
+     candidatura") y no dice el puesto ni la empresa. La empresa solo sale en el texto alternativo del logo,
+     también traducido ("Empresa Logo", "Empresa Logotipo"). El texto de .body lo escribe cada empresa. Sin
+     scripts ni estilos; contenido inventado. -->
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8"/>
-<title>Job Application for Desarrolladora backend at Empresa Ficticia S.L.</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta property="og:image" content="https://example.com/logo.png"/>
+<meta property="og:type" content="article"/>
+<meta name="robots" content="noindex"/>
+<title>Thank you for applying</title>
 </head>
 <body>
-<header class="job__header"><span class="company-name">Empresa Ficticia S.L.</span></header>
-<main class="application--confirmation">
+<div class="banner-container"><img src="https://example.com/banner.png" alt="Banner" class="banner"/></div>
+<div id="react-portal-mount-point"></div>
+<main class="main font-secondary">
 <div class="confirmation">
-<h1 class="confirmation__title">Thank you for applying.</h1>
-<p>Your application has been received. If your profile matches what we are looking for, someone from Empresa Ficticia S.L. will be in touch.</p>
-<a href="/empresaficticia">Back to jobs</a>
+<div class="image-container">
+<a href="https://empresa-ficticia.example" target="_blank" rel="noreferrer" class="logo"><img src="https://example.com/logo.png" alt="Empresa Ficticia S.L. Logo" class=""/></a>
+</div>
+<div class="confirmation__content">
+<div>
+<div class="body">
+<span>
+<h1>Thank you for your interest in joining Empresa Ficticia S.L.</h1>
+<div><div><div>We will read your application carefully and get back to you soon.</div></div></div>
+</span>
+</div>
+<div class="confirmation__links">
+<a href="https://job-boards.greenhouse.io/empresaficticia" target="_top" class="btn btn--pill">View more jobs at Empresa Ficticia S.L.</a>
+<a class="link" target="_top" href="https://job-boards.greenhouse.io/empresaficticia/jobs/1234567">Back to job post</a>
+</div>
+</div>
+</div>
 </div>
 </main>
+<footer class="footer" dir="ltr">
+<div class="footer-row">
+<p class="body">Powered by</p>
+<a class="footer-logo-link" target="_blank" href="https://www.greenhouse.com" rel="noreferrer"></a>
+</div>
+</footer>
 </body>
 </html>

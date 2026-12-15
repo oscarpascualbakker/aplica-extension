@@ -4,16 +4,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ATS_KEYS, type AtsKey } from '../src/fill/types';
-import { detectConfirmation, headlineConfirms, linkedinJobId, OFFER_NOT_IN_CONFIRMATION, offerUrlFromConfirmation, sentSiteFromUrl } from '../src/sent/detect';
+import { companyFromLogo, detectConfirmation, headlineConfirms, linkedinJobId, OFFER_NOT_IN_CONFIRMATION, offerUrlFromConfirmation, sentSiteFromUrl } from '../src/sent/detect';
 import { fixture, parseHtml } from './helpers/dom';
 import { FORM_URLS, formHtml } from './helpers/fill';
 
 /** La URL de la página de confirmación de cada ATS y el enlace de la oferta que debe salir de ella. */
 const CONFIRMATIONS: Record<AtsKey, { url: string; offerUrl: string; title: string; company: string }> = {
+  // La confirmación real de Greenhouse no dice el puesto; la empresa sale del logo (CV-556).
   greenhouse: {
     url: 'https://job-boards.greenhouse.io/empresaficticia/jobs/1234567/confirmation',
     offerUrl: 'https://job-boards.greenhouse.io/empresaficticia/jobs/1234567',
-    title: 'Desarrolladora backend',
+    title: '',
     company: 'Empresa Ficticia S.L.',
   },
   lever: {
@@ -108,6 +109,26 @@ describe('página de confirmación de cada ATS', () => {
     expect(detectConfirmation(parseHtml('<h3>Candidate Home</h3><div>No submitted applications</div>', home), home)).toBeNull();
   });
 
+  it('Greenhouse en español y en el dominio europeo: la detecta, con la empresa del logo traducido', () => {
+    const url = 'https://job-boards.eu.greenhouse.io/empresaficticia/jobs/1234567/confirmation';
+    const html = confirmationHtml('greenhouse')
+      .replace('<html lang="en"', '<html lang="es"')
+      .replace('<title>Thank you for applying</title>', '<title>Gracias por presentar su candidatura</title>')
+      .replace('alt="Empresa Ficticia S.L. Logo"', 'alt="Empresa Ficticia S.L. Logotipo"');
+    expect(detectConfirmation(parseHtml(html, url), url)).toEqual({
+      site: 'greenhouse',
+      offerUrl: 'https://job-boards.eu.greenhouse.io/empresaficticia/jobs/1234567',
+      title: '',
+      company: 'Empresa Ficticia S.L.',
+    });
+  });
+
+  it('Greenhouse: el título "Puesto at Empresa" sigue valiendo si la página lo trae', () => {
+    const { url } = CONFIRMATIONS.greenhouse;
+    const html = confirmationHtml('greenhouse').replace('<title>Thank you for applying</title>', '<title>Job Application for Desarrolladora backend at Empresa Ficticia S.L.</title>');
+    expect(detectConfirmation(parseHtml(html, url), url)).toMatchObject({ title: 'Desarrolladora backend', company: 'Empresa Ficticia S.L.' });
+  });
+
   it('Workday: sin la oferta recordada no se propone nada, porque la confirmación no la dice', () => {
     expect(OFFER_NOT_IN_CONFIRMATION).toEqual(['workday']);
   });
@@ -159,6 +180,26 @@ describe('titular de confirmación', () => {
     `<div role="status">${'Texto de la oferta. '.repeat(15)}Gracias por tu candidatura.</div>`,
   ])('no reconoce %s', (html) => {
     expect(headlineConfirms(doc(html))).toBe(false);
+  });
+});
+
+describe('empresa del texto alternativo del logo', () => {
+  it.each([
+    ['Empresa Ficticia S.L. Logo', 'Empresa Ficticia S.L.'],
+    ['Empresa Ficticia S.L. Logotipo', 'Empresa Ficticia S.L.'],
+    ['Empresa Ficticia S.L. logo', 'Empresa Ficticia S.L.'],
+    ['Empresa Ficticia S.L.', 'Empresa Ficticia S.L.'],
+    // Un nombre que empieza por "Logo" no es la palabra del logo.
+    ['Logotecnia', 'Logotecnia'],
+    ['Logotecnia Logo', 'Logotecnia'],
+    ['Logo', ''],
+    ['', ''],
+  ])('"%s" da "%s"', (alt, company) => {
+    expect(companyFromLogo(alt)).toBe(company);
+  });
+
+  it('sin logo, vacía', () => {
+    expect(companyFromLogo(null)).toBe('');
   });
 });
 
