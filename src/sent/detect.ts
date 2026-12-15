@@ -7,9 +7,10 @@
 // ("Gracias por tu candidatura", "Application submitted"). Mientras la página siga teniendo el formulario
 // (un campo de email o de archivo), no es la confirmación: así la oferta y el formulario nunca dan positivo.
 //
-// No envía nada ni toca la página: solo lee. La regla de Workday sale de la captura real de su confirmación
-// (noviembre de 2026, CV-543). Las de Workable, SmartRecruiters, Teamtailor y Personio siguen siendo las de la
-// estructura conocida de sus páginas: son provisionales hasta capturar las reales (CV-556).
+// No envía nada ni toca la página: solo lee. Las reglas de Workday (noviembre de 2026, CV-543) y Greenhouse
+// (diciembre de 2026, CV-556) salen de capturas reales de su confirmación. Las de Lever, Workable,
+// SmartRecruiters, Teamtailor y Personio siguen siendo las de la estructura conocida de sus páginas: son
+// provisionales hasta capturar las reales (CV-556).
 
 import { atsFromDocument, atsFromUrl } from '../fill/ats';
 import { ATS_KEYS, type AtsKey } from '../fill/types';
@@ -129,6 +130,14 @@ function companyDashTitle(value: string): { title: string; company: string } | n
 
 const none = (): { title: string; company: string } => ({ title: '', company: '' });
 
+/**
+ * La empresa del texto alternativo de un logo: "Empresa Logo" o "Empresa Logotipo" (Greenhouse lo traduce al
+ * idioma del navegador). Sin la palabra del logo; si solo queda esa palabra, vacía.
+ */
+export function companyFromLogo(alt: string | null | undefined): string {
+  return inlineText(alt).replace(/\s*\blogo(tipo|type|typ|tip)?$/i, '');
+}
+
 /** Recorta la ruta en el primer segmento que ya no es de la oferta. */
 function cutAt(path: string, pattern: RegExp): string {
   const match = pattern.exec(path);
@@ -145,11 +154,18 @@ function cutAt(path: string, pattern: RegExp): string {
 export const OFFER_NOT_IN_CONFIRMATION: readonly SentSite[] = ['workday'];
 
 export const CONFIRMATION_RULES: Record<AtsKey, Rule> = {
-  // https://job-boards.greenhouse.io/<empresa>/jobs/<id>/confirmation
+  // https://job-boards.greenhouse.io/<empresa>/jobs/<id>/confirmation (o job-boards.eu.greenhouse.io). En la
+  // página real (CV-556) el título es "Thank you for applying", traducido, y no dice el puesto: la empresa sale
+  // del logo y el puesto se queda vacío. La candidatura se encuentra igual, por la oferta recordada o por el
+  // enlace (D-220).
   greenhouse: {
     path: /\/jobs\/\d+\/confirmation\/?$/,
     offerPath: (path) => cutAt(path, /\/confirmation\/?$/),
-    names: (doc) => titleAtCompany(text(doc, 'title')) ?? { title: text(doc, '.job__title h1, .app-title'), company: text(doc, '.company-name') },
+    names: (doc) =>
+      titleAtCompany(text(doc, 'title')) ?? {
+        title: text(doc, '.job__title h1, .app-title'),
+        company: text(doc, '.company-name') || companyFromLogo(doc.querySelector('.confirmation .logo img')?.getAttribute('alt')),
+      },
   },
   // https://jobs.lever.co/<empresa>/<uuid>/thanks
   lever: {
